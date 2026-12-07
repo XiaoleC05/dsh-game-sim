@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtemp, readFile, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { createHostPlugin, resolveWorkspace, PANEL_ROUTE } from '../src/adapter/dshHost.js';
+import { createHostPlugin, resolveWorkspace, PANEL_ROUTE, MOUNT_PATH } from '../src/adapter/dshHost.js';
 
 function makeCtx(options = {}) {
   const commands = new Map();
@@ -133,20 +133,73 @@ test('有 ctx.jobs 时进后台作业，进度写进作业输出且任务只跑�
   }
 });
 
-test('面板地址路由注册到 webServer，卸载后消失', async () => {
+function fakeResponse() {
+  const captured = { status: 0, headers: null, body: '' };
+  return {
+    captured,
+    headersSent: false,
+    writeHead(status, headers) { captured.status = status; captured.headers = headers; this.headersSent = true; },
+    end(body) { if (body !== undefined && body !== null) captured.body += String(body); this.headersSent = true; },
+    write(chunk) { captured.body += String(chunk); return true; },
+    flushHeaders() {},
+  };
+}
+
+test('面板以 /gamesim 前缀挂到 webServer：页面、接口、地址路由都就位，且不再额外监听', async () => {
   const routes = new Map();
   const { ctx } = makeCtx({ webServer: makeWebServer(routes) });
-  const dispose = await createHostPlugin(ctx, { panel: false }).activate();
-  assert.ok(routes.has(PANEL_ROUTE));
-  const body = await new Promise((resolve) => {
+  const plugin = createHostPlugin(ctx, { panel: false });
+  const dispose = await plugin.activate();
+  assert.equal(plugin.mounted, true);
+  assert.equal(plugin.panelUrl, null, '同源挂载时不该再开端口');
+  assert.ok(routes.has(MOUNT_PATH), '前缀路由缺失');
+  assert.ok(routes.has(PANEL_ROUTE), '地址路由缺失');
+
+  const url = await new Promise((resolve) => {
     routes.get(PANEL_ROUTE)({}, { writeHead() {}, end(json) { resolve(JSON.parse(json)); } });
   });
-  assert.equal(body.version, '0.5.0');
-  assert.equal(body.url, null);
+  assert.equal(url.sameOrigin, true);
+  assert.equal(url.url, MOUNT_PATH + '/panel');
+  assert.equal(url.standalone, null);
+  assert.equal(url.version, '0.5.0');
+
+  const page = fakeResponse();
+  await routes.get(MOUNT_PATH)({ method: 'GET', url: MOUNT_PATH + '/panel' }, page);
+  assert.equal(page.captured.status, 200);
+  assert.match(page.captured.body, /博弈推演 · 面板/);
+
+  const health = fakeResponse();
+  await routes.get(MOUNT_PATH)({ method: 'GET', url: MOUNT_PATH + '/api/health' }, health);
+  assert.equal(health.captured.status, 200);
+  assert.equal(JSON.parse(health.captured.body).llm.engine, 'solver');
+
   await dispose();
-  assert.equal(routes.size, 0);
+  assert.equal(routes.size, 0, '卸载应清掉两条路由');
 });
 
+test('同源面板能出增量事件游标（SSE 之外的第二通道）', async () => {
+  const workspace = await makeWorkspace();
+  try {
+    const routes = new Map();
+    const { ctx, tools } = makeCtx({ webServer: makeWebServer(routes) });
+    const dispose = await createHostPlugin(ctx, { panel: false, workspace: workspace.dir }).activate();
+    const answer = await tools.get('gamesim_run').execute({ text: '治理 seed 8', rounds: 3 }, { agent: null });
+    const runId = runIdOf(answer.text);
+    const first = fakeResponse();
+    await routes.get(MOUNT_PATH)({ method: 'GET', url: MOUNT_PATH + '/api/runs/' + runId + '/events?after=0' }, first);
+    const payload = JSON.parse(first.captured.body);
+    assert.equal(payload.ok, true);
+    assert.ok(payload.events.length > 5, '事件数 ' + payload.events.length);
+    assert.equal(payload.events[0].type, 'run.start');
+    assert.equal(payload.done, true);
+    const second = fakeResponse();
+    await routes.get(MOUNT_PATH)({ method: 'GET', url: MOUNT_PATH + '/api/runs/' + runId + '/events?after=' + payload.next }, second);
+    assert.equal(JSON.parse(second.captured.body).events.length, 0, '游标之后应无新事件');
+    await dispose();
+  } finally {
+    await workspace.cleanup();
+  }
+});
 test('注入 ctx.llm 后 channel=llm 真的走模型通道', async () => {
   const workspace = await makeWorkspace();
   try {

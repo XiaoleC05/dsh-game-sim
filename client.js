@@ -15,7 +15,9 @@ window.__ModuleLoader__.load({
           .then((response) => (response.ok ? response.json() : Promise.reject(new Error('HTTP ' + response.status))))
           .then((payload) => {
             if (!alive) return;
-            setState(payload && payload.url ? { phase: 'ready', url: payload.url } : { phase: 'idle', url: null });
+            // 优先同源 /gamesim/panel；只有宿主没挂路由时才用独立端口。
+            const src = (payload && payload.url) || (payload && payload.standalone) || null;
+            setState(src ? { phase: 'ready', url: src } : { phase: 'idle', url: null });
           })
           .catch(() => {
             if (alive) setState({ phase: 'error', url: null });

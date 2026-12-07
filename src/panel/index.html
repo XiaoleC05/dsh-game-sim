@@ -6,14 +6,15 @@
 <title>博弈推演 · 面板</title>
 <style>
   :root {
-    --bg: #f6f7f9;
-    --card: #ffffff;
-    --line: #e3e6ea;
-    --ink: #1b1f24;
-    --muted: #6b7280;
-    --accent: #2563eb;
-    --warn: #b45309;
-    --ok: #15803d;
+    /* 在 DSH 里跟随主题；独立网页里回落到默认色。 */
+    --bg: var(--dsw-alias-bg-base, #f6f7f9);
+    --card: var(--dsw-alias-bg-layer-1, #ffffff);
+    --line: var(--dsw-alias-border-l1, #e3e6ea);
+    --ink: var(--dsw-alias-label-primary, #1b1f24);
+    --muted: var(--dsw-alias-label-tertiary, #6b7280);
+    --accent: var(--dsw-alias-brand-primary, #2563eb);
+    --warn: var(--dsw-alias-label-warning, #b45309);
+    --ok: var(--dsw-alias-label-success, #15803d);
     --radius: 10px;
   }
   * { box-sizing: border-box; }
@@ -90,6 +91,6 @@
   </section>
 </main>
 <div class="toast" id="toast"></div>
-<script type="module" src="/assets/app.js"></script>
+<script type="module" src="./app.js"></script>
 </body>
 </html>

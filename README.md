@@ -9,12 +9,12 @@
 
 ```bash
 node --version                          # 需要 Node ≥ 22
-node --test "test/**/*.test.js"         # 149 个单元/集成测试
+node --test "test/**/*.test.js"         # 150 个单元/集成测试
 node scripts/acceptance/converge.mjs    # 3 场景 × 20 组 = 60 局收敛验收
 node scripts/acceptance/artifacts.mjs   # 产物、锚点、崩溃恢复、确定性（25 项）
 node scripts/acceptance/panel.mjs       # 面板 HTTP/SSE 与 g=0.6 跃迁（14 项）
 node scripts/acceptance/llm-latency.mjs # 模型通道延迟/降级/熔断/混排（11 项，本机 SSE 桩，无需 Key）
-node scripts/acceptance/host.mjs        # 宿主双入口 + 面板 + 卸载保留产物（11 项）
+node scripts/acceptance/host.mjs        # 同源面板 + 双入口 + SSE/游标 + 卸载（14 项）
 node bin/gamesim.js run --scenario arch --seed 42
 node bin/gamesim.js run --scenario gov --channel mixed   # 没有 Key 会自动回退 solver
 node bin/gamesim.js panel               # 起本地面板
@@ -23,8 +23,8 @@ node bin/gamesim.js panel               # 起本地面板
 实测输出（Node v22.19.0）：
 
 ```
-# tests 149
-# pass 149
+# tests 150
+# pass 150
 # fail 0
 ```
 
@@ -116,19 +116,26 @@ DSH 里装了带 `ctx.llm` 的宿主时，`route()` 会优先走宿主端口，�
 - `/sim` 注册前先问 `ctx.commands.list()`，名字已被占用就让位并记一条 info，不抢不抛错。
 - 有 `ctx.jobs` 就把整局放进 `jobs.start({ kind: 'gamesim' })`，逐轮「第 N 轮最大增益」写进作业进度环；没有作业服务就同步跑，行为一致（`test/host.dshHost.test.js` 两个分支都覆盖）。
 - 有 `ctx.llm.stream` 就注入成 `LlmPort`（`src/adapter/dshLlm.js` 只做内容块转换与 chunk 归一化），`channel: llm|mixed` 即可用，无需环境变量 Key；没有 llm 服务则按 M4 规则回落 `solver`。
-- 面板地址由宿主路由 `/gamesim/panel-url` 暴露；`client.js` 不写死端口，取回地址后内嵌，零 `node:*`、零 `src/adapter/` 静态依赖。
+- 面板同源挂载：宿主用 `webServer.register({ kind: 'prefix', path: '/gamesim' })` 把 `createPanelHandler()` 挂上去，页面在 `/gamesim/panel`、接口在 `/gamesim/api/*`，**不再起 57410 端口**；`/gamesim/panel-url` 只用来告诉浏览器壳去哪个相对路径。
+- 一份 handler 两处用：`bin/gamesim.js panel` 仍走 `createPanelServer`（监听 + 端口顺延），DSH 里走 `createPanelHandler`（无监听）。`basePath` 把 `/gamesim` 前缀剥掉，路由逻辑只有一份。
+- 直播有两条通道：SSE `/gamesim/api/runs/:id/stream`，以及增量游标 `/gamesim/api/runs/:id/events?after=<seq>`（只回拉新事件，SSE 被中间层缓冲时兜底）。
+- 配色跟随主题：`src/panel/index.html` 用 `var(--dsw-alias-bg-base, #f6f7f9)` 这类写法，在 DSH 里自动读主题 token，独立网页回落到默认色。
+- `client.js` 零 `node:*`、零 `src/adapter/` 静态依赖，只 `fetch('/gamesim/panel-url')` 后 iframe 同源路径。
 - 卸载插件不碰 `<工作区>/.game-sim/`：产物由运行时的 HostPort 写入，与插件生命周期无关。
 
 宿主验收（本机 Node v22.19.0，无网络、无 Key）：
 
 ```
-PASS 插件激活后启动本地面板 — http://127.0.0.1:63615
-PASS 面板健康检查可用，通道回落 solver（无 Key） — {"engine":"solver","via":"none","model":"deepseek-chat"}
+PASS 面板走同源挂载，不起额外端口 — mounted=true panelUrl=null
+PASS 地址路由返回同源路径 — {"url":"/gamesim/panel","sameOrigin":true,"standalone":null,"version":"0.5.0"}
+PASS 同源面板页面 200 且有入口脚本
+PASS 同源接口可用且通道回落 solver — {"engine":"solver","via":"none","model":"deepseek-chat"}
 PASS /sim 命令入口跑通 — 场景 governance · 收敛 · epsilon · 3 轮 · 首次均衡第 1 轮
 PASS gamesim_run 工具入口跑通 — 场景 procurement · 收敛 · epsilon · 3 轮 · 首次均衡第 1 轮
-PASS SSE 实时推送逐轮事件 — 3 帧
-PASS 卸载后面板停止监听
-合计 11/11 通过
+PASS 同源 SSE 逐轮推送 — 3 帧
+PASS 增量游标只拉新事件 — first=26 second=0
+PASS 卸载后路由消失 — status=404
+合计 14/14 通过
 ```
 
 ## 三个内置场景
@@ -172,7 +179,7 @@ src/adapter/       宿主侧：HostPort、产物存储、面板服务、nl（槽
 src/panel/         原生 DOM 面板：app / store / dom / api / views / charts
 bin/gamesim.js     离线 CLI：run / list / show / replay / panel
 scripts/acceptance/收敛、产物、面板、模型通道、宿主接入、独立读取器
-test/              149 个测试
+test/              150 个测试
 ```
 
 分层方向单向：`kernel ← engine ← adapter ← bin`；`src/panel/` 只经 HTTP 与 adapter 通信，不 import 任何一层。两条都由 `test/repo.deps.guard.test.js` 静态扫描守住。

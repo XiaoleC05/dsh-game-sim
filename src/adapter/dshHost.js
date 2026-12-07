@@ -5,11 +5,12 @@ import { createHostPort } from './hostPort.js';
 import { createEngine } from '../engine/index.js';
 import { createLlmChannel } from './llm.js';
 import { createDshLlm } from './dshLlm.js';
-import { createPanelServer } from './panelServer.js';
+import { createPanelServer, createPanelHandler } from './panelServer.js';
 import { createScenario, SCENARIO_IDS } from '../kernel/index.js';
 
 export const PLUGIN_NAME = 'gamesim';
 export const VERSION = '0.5.0';
+export const MOUNT_PATH = '/gamesim';
 export const PANEL_ROUTE = '/gamesim/panel-url';
 
 function readService(ctx, name) {
@@ -76,6 +77,7 @@ export function createHostPlugin(ctx, config = {}) {
   const dshLlm = createDshLlm({ ctx, model: config.model });
   let panelUrl = null;
   let panelServer = null;
+  let panelMounted = false;
 
   function engineFor(workspace) {
     const key = String(workspace ?? '.');
@@ -325,64 +327,94 @@ export function createHostPlugin(ctx, config = {}) {
     }
   }
 
-  // ---- 面板路由：把 panelServer 的地址告诉浏览器壳 ----
-  function registerPanelRoute() {
-    if (config.route === false) return;
-    const mount = (webServer) => {
-      if (!webServer || typeof webServer.register !== 'function') return false;
-      const handler = (req, res) => {
-        const body = JSON.stringify({ url: panelUrl, version: VERSION });
-        res.writeHead(200, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' });
-        res.end(body);
-      };
-      try {
-        const dispose = webServer.register({ kind: 'exact', path: PANEL_ROUTE, handler });
-        if (typeof dispose === 'function') disposers.push(dispose);
-        return true;
-      } catch (error) {
-        log.warn({ event: 'gamesim.panel.route-failed', message: String(error && error.message ? error.message : error) });
-        return false;
-      }
-    };
-    if (typeof ctx.inject === 'function') {
-      try {
-        ctx.inject(['webServer'], (child) => {
-          const webServer = child?.webServer ?? (typeof child?.get === 'function' ? child.get('webServer') : undefined);
-          mount(webServer);
-        });
-        return;
-      } catch {
-        // 回落到一次性查询
-      }
+  // ---- 面板：优先同源挂到宿主的 web server，退而独立监听 ----
+  function mountPanel(webServer) {
+    if (!webServer || typeof webServer.register !== 'function') return false;
+    const entry = engineFor(resolveWorkspace(null, config));
+    const handler = createPanelHandler({
+      host: entry.hostPort,
+      engine: entry.engine,
+      llm: entry.llm,
+      basePath: MOUNT_PATH,
+    });
+    try {
+      const dispose = webServer.register({ kind: 'prefix', path: MOUNT_PATH, handler });
+      if (typeof dispose === 'function') disposers.push(dispose);
+    } catch (error) {
+      log.warn({ event: 'gamesim.panel.mount-failed', message: String(error && error.message ? error.message : error) });
+      return false;
     }
-    mount(readService(ctx, 'webServer'));
+    try {
+      const dispose = webServer.register({
+        kind: 'exact',
+        path: PANEL_ROUTE,
+        handler: (req, res) => {
+          const body = JSON.stringify({
+            url: MOUNT_PATH + '/panel',
+            sameOrigin: true,
+            standalone: panelUrl,
+            version: VERSION,
+          });
+          res.writeHead(200, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' });
+          res.end(body);
+        },
+      });
+      if (typeof dispose === 'function') disposers.push(dispose);
+    } catch (error) {
+      log.warn({ event: 'gamesim.panel.route-failed', message: String(error && error.message ? error.message : error) });
+    }
+    panelMounted = true;
+    log.info({ event: 'gamesim.panel.mounted', path: MOUNT_PATH + '/panel' });
+    return true;
   }
 
-  async function startPanel() {
-    if (config.panel === false) return;
+  /** 没有宿主 web server 时（独立嵌入、老版本宿主）才自己开端口。 */
+  async function startStandalonePanel() {
+    if (config.panel === false || panelMounted || panelUrl) return;
     try {
       const entry = engineFor(resolveWorkspace(null, config));
       panelServer = createPanelServer({ host: entry.hostPort, engine: entry.engine, llm: entry.llm, port: config.panelPort });
       panelUrl = await panelServer.start();
-      log.info({ event: 'gamesim.panel.ready', url: panelUrl });
+      log.info({ event: 'gamesim.panel.standalone', url: panelUrl });
     } catch (error) {
       log.warn({ event: 'gamesim.panel.failed', message: String(error && error.message ? error.message : error) });
     }
   }
 
+  function registerPanel() {
+    if (config.route === false) return;
+    let tried = false;
+    if (typeof ctx.inject === 'function') {
+      try {
+        ctx.inject(['webServer'], (child) => {
+          const webServer = child?.webServer ?? (typeof child?.get === 'function' ? child.get('webServer') : undefined);
+          tried = true;
+          if (!mountPanel(webServer)) void startStandalonePanel();
+        });
+      } catch {
+        // 注入不可用则退回一次性查询
+      }
+    }
+    if (!panelMounted && !tried) {
+      if (!mountPanel(readService(ctx, 'webServer'))) void startStandalonePanel();
+    }
+  }
   return {
     version: VERSION,
     dshLlm,
     get panelUrl() {
       return panelUrl;
     },
+    get mounted() {
+      return panelMounted;
+    },
     engineFor,
     runOnce,
     async activate() {
       registerCommands();
       registerTools();
-      registerPanelRoute();
-      await startPanel();
+      registerPanel();
+      await startStandalonePanel();
       return () => {
         for (const dispose of disposers.splice(0)) {
           try {

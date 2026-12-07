@@ -37,6 +37,14 @@ async function readJsonBody(req) {
   return JSON.parse(Buffer.concat(chunks).toString('utf8'));
 }
 
+/**
+ * 取出无监听器的请求入口，供 DSH 宿主把面板挂到自己的 web server（前缀 basePath）。
+ * 独立运行仍走 createPanelServer：同一个 handler，只是多套一层 listen。
+ */
+export function createPanelHandler(options) {
+  return createPanelServer({ ...options, port: 0 }).handle;
+}
+
 /** 端口从 start 起顺延，直到 listen 成功；全部占用则报错而不是静默换 host。 */
 async function listenOnFreePort(server, start, max) {
   if (start <= 0) {
@@ -84,8 +92,24 @@ export function createPanelServer(options) {
   const runDir = (runId) => host.artifacts.dirFor(runId);
   const exists = async (path) => readFile(path).then(() => true).catch(() => false);
 
-  async function handleStatic(req, res, url) {
-    const relative = url.pathname === '/' ? 'index.html' : url.pathname.replace(/^\/assets\//, '');
+  // 同源挂载时面板在 /gamesim/panel，独立运行时在 /；两种前缀都在这里归一。
+  const basePath = typeof options.basePath === 'string' ? options.basePath.replace(/\/+$/, '') : '';
+
+  function routeOf(req) {
+    const url = new URL(req.url, 'http://127.0.0.1');
+    let path = url.pathname;
+    if (basePath && (path === basePath || path.startsWith(basePath + '/'))) path = path.slice(basePath.length) || '/';
+    return { url, path };
+  }
+
+  /** 静态资源：'/' 与 '/panel' 出 index.html，'/panel/**' 与 '/assets/**' 出文件。 */
+  function staticRelative(path) {
+    if (path === '/' || path === '/panel' || path === '/panel/') return 'index.html';
+    const match = /^\/(?:panel|assets)\/(.+)$/.exec(path);
+    return match ? match[1] : null;
+  }
+
+  async function handleStatic(req, res, url, relative) {
     const rootDir = resolve(panelDir);
     const target = resolve(join(rootDir, normalize(relative)));
     if (target !== rootDir && !target.startsWith(rootDir + sep)) {
@@ -250,11 +274,11 @@ export function createPanelServer(options) {
   }
 
   async function handle(req, res) {
-    const url = new URL(req.url, 'http://127.0.0.1');
-    const path = url.pathname;
+    const { url, path } = routeOf(req);
+    const relative = staticRelative(path);
 
-    if (req.method === 'GET' && (path === '/' || path.startsWith('/assets/'))) {
-      await handleStatic(req, res, url);
+    if (req.method === 'GET' && relative !== null) {
+      await handleStatic(req, res, url, relative);
       return;
     }
     if (req.method === 'GET' && path === '/favicon.ico') {
@@ -321,6 +345,34 @@ export function createPanelServer(options) {
       return;
     }
 
+    const cursor = path.match(/^\/api\/runs\/([^/]+)\/events$/);
+    if (req.method === 'GET' && cursor) {
+      const runId = decodeURIComponent(cursor[1]);
+      const after = Number(url.searchParams.get('after') ?? 0) || 0;
+      try {
+        const text = await readFile(join(runDir(runId), 'trace.jsonl'), 'utf8');
+        const lines = text.split(String.fromCharCode(10)).filter((line) => line.trim());
+        const events = [];
+        let next = after;
+        for (const line of lines) {
+          let event = null;
+          try {
+            event = JSON.parse(line);
+          } catch {
+            continue;
+          }
+          if (Number(event.seq) <= after) continue;
+          next = Number(event.seq);
+          if (events.length < 500) events.push(event);
+        }
+        const done = await exists(join(runDir(runId), 'trace.json'));
+        sendJson(res, 200, { ok: true, runId, events, next: events.length > 0 ? next : after, done });
+      } catch {
+        sendJson(res, 404, { ok: false, message: ERRORS.RUN_NOT_FOUND + '：' + runId });
+      }
+      return;
+    }
+
     const detail = path.match(/^\/api\/runs\/([^/]+)$/);
     if (req.method === 'GET' && detail) {
       await handleRunDetail(res, decodeURIComponent(detail[1]));
@@ -355,6 +407,13 @@ export function createPanelServer(options) {
   }
 
   return {
+    /** 无监听器的请求入口：宿主可以把它挂到自己的 web server 上。 */
+    handle(req, res) {
+      return handle(req, res).catch((error) => {
+        if (!res.headersSent) sendJson(res, 500, { ok: false, message: error.message });
+        else res.end();
+      });
+    },
     get port() {
       return boundPort;
     },

@@ -63,9 +63,9 @@ test('面板模块的相对导入都能解析到真实导出', async () => {
 
 test('index.html 挂载的脚本路径存在', async () => {
   const html = await readFile(join(BASE, 'index.html'), 'utf8');
-  const match = html.match(/<script[^>]+src="(\/assets\/[^"]+)"/);
+  const match = html.match(/<script[^>]+src="(?:\/assets\/|\.\/)([^"]+)"/);
   assert.ok(match, 'index.html 没有引用面板脚本');
-  const relative = match[1].replace('/assets/', '');
+  const relative = match[1];
   const text = await readFile(join(BASE, relative), 'utf8');
   assert.match(text, /renderSetup/);
 });

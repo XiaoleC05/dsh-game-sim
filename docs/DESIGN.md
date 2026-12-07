@@ -267,3 +267,24 @@ POST /api/runs/:id/intervene  { type: pause|resume|setGoal|injectEvent, ... }
 | 进程内真机 | `scripts/acceptance/host.mjs`（11 项）：真 `node:http` webServer、真面板端口、无 Key 无网络下命令行与工具两条入口各跑一局，产物齐全、SSE 出 3 帧、卸载后面板停听且 `.game-sim` 保留 |
 | 安装态 | `plugin_manager install_bundle` → `application: restart-required`；profile `package.json` 出现 `@local/dsh-game-sim: link:…` 并被列入 `dsh.profile.bundles`；`remove_bundle` 后重新 `install_bundle` |
 | 未验证 | 浏览器页签的实际渲染，以及重启后 `/sim` 在运行中会话里的表现 —— 本会话不能重启 DSH，也不能截图侧边栏 |
+### 同源面板（B 方案，替换独立端口）
+
+面板不再常驻 57410 端口：宿主把同一个请求 handler 挂到 `dsh-host-webserver` 上。
+
+| 路由 | 形态 | 用途 |
+|---|---|---|
+| `/gamesim` | `kind: 'prefix'` | 面板页面与接口，匹配 `/gamesim/panel`、`/gamesim/api/*` |
+| `/gamesim/panel-url` | `kind: 'exact'` | 告诉浏览器壳去 `/gamesim/panel`；exact 先于 prefix 命中 |
+| `/gamesim/panel` | prefix 内 | `index.html`，脚本改 `./app.js` 相对引用 |
+| `/gamesim/panel/**`、`/gamesim/assets/**` | prefix 内 | 静态资源，路径穿越按 `resolve + startsWith` 拦住 |
+| `/gamesim/api/*` | prefix 内 | health / scenarios / runs / POST / intervene / stream / events |
+
+`createPanelServer` 与 `createPanelHandler` 是同一个工厂的两种出口：前者 `start()` 里 `listen`（独立 CLI 用），后者直接返回 `handle(req,res)`（宿主用）。`basePath` 选项在 `routeOf()` 里剥前缀，路由判定只有一份，不会两套漂移。
+
+**为什么用 handler 而不是 `resource(request)`**：`resource` 只放行 GET/HEAD，其余 405；面板要 `POST /api/runs` 与 `POST /intervene`，只能走 Node 原生 handler。
+
+**SSE 与压缩**：`dsh-host-webserver` 的 gzip 中间件明确跳过 SSE，且路由 handler 自己持有 `res`，没有响应缓冲层。为防中间层或反代缓冲，另补一条增量游标 `GET /gamesim/api/runs/:id/events?after=<seq>`：读 `trace.jsonl`，只回 `seq > after` 的事件（单次上限 500），返回 `{ events, next, done }`，前端据此续拉。
+
+**主题**：`src/panel/index.html` 的 8 个变量写成 `var(--dsw-alias-*, 默认色)`（`bg-base` / `bg-layer-1` / `border-l1` / `label-primary` / `label-tertiary` / `brand-primary` / `label-warning` / `label-success`），在 DSH 里跟随主题，在独立网页里回落到原色，不需要两套 CSS。
+
+**降级**：没有 `webServer`（或 `mountPanel` 抛错）时才 `createPanelServer` 起独立端口，`/gamesim/panel-url` 的 `standalone` 字段带回那个地址；浏览器壳先取 `url`，没有才用 `standalone`。
