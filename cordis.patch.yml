@@ -1,0 +1,14 @@
+# dsh-game-sim — bundle patch. 插入一行，挂载 ./index.js 里的宿主插件。
+# 面板地址由宿主在 /gamesim/panel-url 暴露，浏览器壳 client.js 读取后内嵌。
+- insert:
+    - id: gamesim
+      name: '@local/dsh-game-sim'
+      config:
+        # 留空 = 用会话工作区；写死路径则所有推演都落在这一个目录。
+        workspace: ''
+        # solver（离线确定）/ llm / mixed；没有 Key 或宿主 llm 时自动回落 solver。
+        channel: solver
+        # 是否启动本地面板（127.0.0.1:57410 起顺延）。
+        panel: true
+        # 单局最大轮次上限。
+        maxRounds: 24

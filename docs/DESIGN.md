@@ -227,3 +227,43 @@ POST /api/runs/:id/intervene  { type: pause|resume|setGoal|injectEvent, ... }
 - `test/engine.llm.test.js`：正常流式、8s 硬超时、坏 JSON 降级、75s 熔断、mixed 混排、solver 不受影响（6 项）；
 - `test/panel.server.test.js`：带通道的面板载荷、无通道时降级说明；
 - `scripts/acceptance/llm-latency.mjs`：本机 SSE 桩服务跑真实 fetch 路径，验 AC3 与熔断（11 项）。
+## M5 宿主集成
+
+插件同时是 DSH bundle 与 web client：`package.json` 的 `dsh.bundle.patch` 指向仓库根的 `cordis.patch.yml`，`dsh.client` 声明 `platform: web`、`immediately: true`，并 `inject` 侧边栏包 —— 页签所属的 `sidebar.right.pane.tab` 由 `@deepseek-ai/dsh-client-ui-sidebar-right` 提供，不注入就可能在它挂载前解析不到该 slot。
+
+### 入口与冲突让位
+
+`ctx.commands.register()` 在同一 scope 内重名会抛错，所以 `/sim` 先调 `ctx.commands.list(agent)` 查名字：已被别的插件占用就跳过注册并记 `gamesim.command.skipped`，不覆盖、不抛错。`gamesim.list` / `gamesim.show` 带插件前缀，保持无条件注册。
+
+命令 handler 的返回是 `{ kind: 'success' | 'error', text }`：失败也返回文本而不是抛出，否则一整轮对话都会被异常打断。
+
+### 工具面
+
+`ctx.tools.register()` 注册四个工具，参数 schema 全部 `additionalProperties: false` 且 `required` 明确：`gamesim_run`（`text` 必填，`scenarioId`/`seed`/`rounds`/`channel` 可选覆盖文本推断）、`gamesim_list`、`gamesim_show`（`runId`）、`gamesim_intervene`（`runId` + `type`）。工具与命令共用同一条推演路径：`nl.parseSlots` → `engine.run` → 摘要文本。
+
+### 槽位解析（离线）
+
+`src/adapter/nl.js` 是纯函数：三组关键词命中数决定场景（并列时 `ambiguous: true`），正则抽 `seed=N`、`N 轮`、通道词（模型/LLM → `llm`，混排/mixed → `mixed`）。轮次按 `maxRounds`（默认 24）截断。CLI、命令、工具三处入口复用同一份解析，不各写一套。
+
+### 作业进度环
+
+`ctx.jobs.start({ owner, kind: 'gamesim', label, run })` 的 `run(job)` 里跑整局，逐轮把「第 N 轮最大增益」写进 `job.updateProgress` 与 `job.append`。只有一份 task：作业分支与同步分支共享同一个 `task(progress)`，不会因作业不可用而跑两遍（`withJob` 早期的双跑 bug 由 `test/host.dshHost.test.js` 的计数断言守住）。没有 `ctx.jobs` 或 `start` 抛错时，退回同步执行，命令输出不变。
+
+### llm 注入
+
+`src/adapter/dshLlm.js` 把 `ctx.llm.stream` 包装成项目内的 LlmPort：消息从 `{role, content: '文本'}` 转成 `{role, content: [{type:'text', text}]}`，chunk 归一化成 `{ delta }`（识别 `text-delta` / `delta` / `content` 三种形态），`finish` 处收尾，`signal.aborted` 时停止消费。`createLlmChannel({ host })` 看到 `host.llm` 就走 `via: 'host'`，于是没有 `GAMESIM_LLM_API_KEY` 也能用 `channel: llm|mixed`。
+
+### 浏览器壳与面板地址
+
+`client.js` 是 `window.__ModuleLoader__.load({ id, factory })` 形态，React 从模块表 `require('react')` 取，不 import 任何 `@deepseek-ai/*`、不 import `node:*`、不碰 `src/adapter/`（三条都由 `test/host.manifest.test.js` 静态扫描守住）。组件只做一件事：`fetch('/gamesim/panel-url')` 拿宿主动态分配的端口，成功后 `iframe` 嵌入，失败给「先跑一次 /sim」的提示。
+
+宿主侧同路由 `/gamesim/panel-url` 由 `ctx.inject(['webServer'], …)` 注册 —— 一次性 `ctx.get('webServer')` 在 Cordis 异步激活时会静默漏掉服务，插件就永远拿不到地址。
+
+### 验收分工
+
+| 层 | 证据 |
+|---|---|
+| 单元 | `test/host.dshHost.test.js`（9 项，假 ctx 覆盖命令/工具/作业/路由/llm/卸载）、`test/adapter.nl.test.js`（4）、`test/adapter.dshLlm.test.js`（4）、`test/host.manifest.test.js`（6） |
+| 进程内真机 | `scripts/acceptance/host.mjs`（11 项）：真 `node:http` webServer、真面板端口、无 Key 无网络下命令行与工具两条入口各跑一局，产物齐全、SSE 出 3 帧、卸载后面板停听且 `.game-sim` 保留 |
+| 安装态 | `plugin_manager install_bundle` → `application: restart-required`；profile `package.json` 出现 `@local/dsh-game-sim: link:…` 并被列入 `dsh.profile.bundles`；`remove_bundle` 后重新 `install_bundle` |
+| 未验证 | 浏览器页签的实际渲染，以及重启后 `/sim` 在运行中会话里的表现 —— 本会话不能重启 DSH，也不能截图侧边栏 |

@@ -39,6 +39,14 @@ async function readJsonBody(req) {
 
 /** 端口从 start 起顺延，直到 listen 成功；全部占用则报错而不是静默换 host。 */
 async function listenOnFreePort(server, start, max) {
+  if (start <= 0) {
+    await new Promise((resolveListen, rejectListen) => {
+      server.once('error', rejectListen);
+      server.once('listening', resolveListen);
+      server.listen(0, '127.0.0.1');
+    });
+    return server.address().port;
+  }
   for (let port = start; port <= max; port++) {
     const ok = await new Promise((resolveListen, rejectListen) => {
       const onError = (error) => {
@@ -54,7 +62,7 @@ async function listenOnFreePort(server, start, max) {
       server.once('listening', onListening);
       server.listen(port, '127.0.0.1');
     });
-    if (ok) return port;
+    if (ok) return server.address()?.port ?? port;
   }
   throw new Error('端口 ' + start + '–' + max + ' 全部被占用');
 }

@@ -1,3 +1,4 @@
 .game-sim/
 node_modules/
 panel.out
+*.log

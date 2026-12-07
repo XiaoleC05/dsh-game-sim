@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Game simulation",
+    "description": "Run a multi-party game-theoretic simulation from one sentence: per-round strategies, payoffs, degradation and latency, with report.md, summary.csv and trace.json. Works offline without an API key."
+  }
+}

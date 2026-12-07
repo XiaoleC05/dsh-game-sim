@@ -5,15 +5,16 @@
 
 在 DSH 工作区里跑一场多方博弈推演：每一轮谁选了什么、拿了多少分，结束后有报告、CSV 与全量轨迹。**没有 API Key 也能跑完**。
 
-## 现在能用（M4：内核 + 引擎 + 离线 CLI + 本地面板 + 模型通道）
+## 现在能用（M5：内核 + 引擎 + 离线 CLI + 本地面板 + 模型通道 + DSH 宿主接入）
 
 ```bash
 node --version                          # 需要 Node ≥ 22
-node --test "test/**/*.test.js"         # 126 个单元/集成测试
+node --test "test/**/*.test.js"         # 149 个单元/集成测试
 node scripts/acceptance/converge.mjs    # 3 场景 × 20 组 = 60 局收敛验收
 node scripts/acceptance/artifacts.mjs   # 产物、锚点、崩溃恢复、确定性（25 项）
 node scripts/acceptance/panel.mjs       # 面板 HTTP/SSE 与 g=0.6 跃迁（14 项）
 node scripts/acceptance/llm-latency.mjs # 模型通道延迟/降级/熔断/混排（11 项，本机 SSE 桩，无需 Key）
+node scripts/acceptance/host.mjs        # 宿主双入口 + 面板 + 卸载保留产物（11 项）
 node bin/gamesim.js run --scenario arch --seed 42
 node bin/gamesim.js run --scenario gov --channel mixed   # 没有 Key 会自动回退 solver
 node bin/gamesim.js panel               # 起本地面板
@@ -22,8 +23,8 @@ node bin/gamesim.js panel               # 起本地面板
 实测输出（Node v22.19.0）：
 
 ```
-# tests 126
-# pass 126
+# tests 149
+# pass 149
 # fail 0
 ```
 
@@ -91,6 +92,45 @@ DSH 里装了带 `ctx.llm` 的宿主时，`route()` 会优先走宿主端口，�
 | 落点 | `agent.intent` 事件、`summary.csv` 的 `engine/channel/degraded/latencyMs`、`trace.result.degradedRounds[]`、面板徽标与报告都写同一份事实 |
 | 混排 | `--channel mixed`：偶数位角色走模型、奇数位走求解器，同一局 trace 里两种来源并存 |
 
+## DSH 宿主集成（M5）
+
+包同时是 DSH bundle：`package.json` 里 `dsh.bundle.patch` 指向 `cordis.patch.yml`，`dsh.client.platform = web` 声明浏览器半。
+
+```bash
+# 从绝对路径安装（DSH 侧完成 pnpm link + bundle 选入）
+# 工具调用：plugin_manager { action: 'install_bundle', target: 'D:\05_Code\dsh-game-sim' }
+# 返回 application: restart-required —— 重启 DSH 后生效
+```
+
+重启后宿主侧有四个入口，都不需要 API Key、不联网：
+
+| 入口 | 形态 | 作用 |
+|---|---|---|
+| `/sim <一句话>` | 命令 | 解析场景/seed/轮次/通道 → 跑一局 → 回报告路径 |
+| `gamesim.*` | 命令 | `gamesim.list` 列记录、`gamesim.show <runId>` 读报告 |
+| `gamesim_run` / `gamesim_list` / `gamesim_show` / `gamesim_intervene` | 工具 | 模型自己调，参数 schema 闭合 |
+| 侧边栏「博弈推演」 | 浏览器页签 | 取宿主 `/gamesim/panel-url`，内嵌本地面板（HTTP + SSE） |
+
+接线细节：
+
+- `/sim` 注册前先问 `ctx.commands.list()`，名字已被占用就让位并记一条 info，不抢不抛错。
+- 有 `ctx.jobs` 就把整局放进 `jobs.start({ kind: 'gamesim' })`，逐轮「第 N 轮最大增益」写进作业进度环；没有作业服务就同步跑，行为一致（`test/host.dshHost.test.js` 两个分支都覆盖）。
+- 有 `ctx.llm.stream` 就注入成 `LlmPort`（`src/adapter/dshLlm.js` 只做内容块转换与 chunk 归一化），`channel: llm|mixed` 即可用，无需环境变量 Key；没有 llm 服务则按 M4 规则回落 `solver`。
+- 面板地址由宿主路由 `/gamesim/panel-url` 暴露；`client.js` 不写死端口，取回地址后内嵌，零 `node:*`、零 `src/adapter/` 静态依赖。
+- 卸载插件不碰 `<工作区>/.game-sim/`：产物由运行时的 HostPort 写入，与插件生命周期无关。
+
+宿主验收（本机 Node v22.19.0，无网络、无 Key）：
+
+```
+PASS 插件激活后启动本地面板 — http://127.0.0.1:63615
+PASS 面板健康检查可用，通道回落 solver（无 Key） — {"engine":"solver","via":"none","model":"deepseek-chat"}
+PASS /sim 命令入口跑通 — 场景 governance · 收敛 · epsilon · 3 轮 · 首次均衡第 1 轮
+PASS gamesim_run 工具入口跑通 — 场景 procurement · 收敛 · epsilon · 3 轮 · 首次均衡第 1 轮
+PASS SSE 实时推送逐轮事件 — 3 帧
+PASS 卸载后面板停止监听
+合计 11/11 通过
+```
+
 ## 三个内置场景
 
 | 场景 | 帮你决定什么 | 策略空间 |
@@ -121,14 +161,18 @@ node scripts/acceptance/inspect-trace.mjs <runId>
 ## 目录
 
 ```
+index.js           DSH 宿主插件入口（转交 src/adapter/dshHost.js）
+client.js          浏览器壳：侧边栏页签 + 动态取面板地址（约 60 行）
+cordis.patch.yml   bundle patch：插入 id=gamesim 的一行
+locale/            中英标题与描述；icon.svg 插件图标
 src/kernel/        纯函数内核，零 I/O、零 SDK
   scenarios/       三个场景：能力矩阵 / 合同合成 / 门槛公共品
 src/engine/        编排：事件流、轮次推进、报告、回放、干预控制器
-src/adapter/       宿主侧：HostPort、产物存储、本地面板服务（panelServer）
+src/adapter/       宿主侧：HostPort、产物存储、面板服务、nl（槽位解析）、dshLlm、dshHost
 src/panel/         原生 DOM 面板：app / store / dom / api / views / charts
 bin/gamesim.js     离线 CLI：run / list / show / replay / panel
-scripts/acceptance/收敛、产物、面板、独立读取器
-test/              126 个测试
+scripts/acceptance/收敛、产物、面板、模型通道、宿主接入、独立读取器
+test/              149 个测试
 ```
 
 分层方向单向：`kernel ← engine ← adapter ← bin`；`src/panel/` 只经 HTTP 与 adapter 通信，不 import 任何一层。两条都由 `test/repo.deps.guard.test.js` 静态扫描守住。
@@ -140,4 +184,5 @@ test/              126 个测试
 - 求解器一局在毫秒级跑完，所以「运行中」的干预在面板上基本点不到；要看干预效果用演示档或 CLI 的 `replay`。
 - 采购议价的报价/交期是离散档位，`D` 只区分两种 regime，落点不会连续移动。
 - 治理场景默认 `g=0` 落到全员 0 贡献的低均衡，这是模型设定，不是 bug。
-- 未落地：M5 `/sim` 命令、`ctx.tools` 工具面与 DSH 侧边栏挂载。
+- 浏览器页签的渲染只能在真机 DSH 里看：`client.js` 的静态契约（零 `node:*`、零 `src/adapter/`、挂 `sidebar.right.pane.tab`、取 `/gamesim/panel-url`）由测试守住，但页签实际长什么样本会话无法截图核验。
+- 插件安装后 `application: restart-required`，宿主侧命令/工具/页签要重启 DSH 才出现在运行中的会话里；`scripts/acceptance/host.mjs` 用真实 webServer 与面板在进程内先把两条入口跑通，作为重启前的证据。

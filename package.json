@@ -1,28 +1,60 @@
 {
   "name": "@local/dsh-game-sim",
-  "version": "0.1.0",
+  "version": "0.5.0",
   "private": true,
   "type": "module",
-  "description": "多角色博弈推演：轮流最优响应 + 可插拔 LLM 通道，离线可用。",
+  "description": "多角色博弈推演：轮流最优响应 + 可插拔 LLM 通道，一句话开一局，离线可用。",
   "license": "MIT",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/XiaoleC05/dsh-game-sim.git"
   },
-  "keywords": ["dsh", "dsh-plugin", "game-theory", "multi-agent", "simulation"],
+  "keywords": [
+    "dsh",
+    "dsh-plugin",
+    "game-theory",
+    "multi-agent",
+    "simulation"
+  ],
   "exports": {
-    ".": "./src/kernel/index.js",
-    "./kernel": "./src/kernel/index.js"
+    ".": "./index.js",
+    "./kernel": "./src/kernel/index.js",
+    "./client": "./client.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg"
   },
+  "files": [
+    "index.js",
+    "client.js",
+    "cordis.patch.yml",
+    "src",
+    "locale/*.json",
+    "icon.svg",
+    "docs"
+  ],
   "scripts": {
     "test": "node --test \"test/**/*.test.js\"",
     "accept:converge": "node scripts/acceptance/converge.mjs",
     "accept:artifacts": "node scripts/acceptance/artifacts.mjs",
     "panel": "node bin/gamesim.js panel",
     "accept:panel": "node scripts/acceptance/panel.mjs",
-    "accept:llm": "node scripts/acceptance/llm-latency.mjs"
+    "accept:llm": "node scripts/acceptance/llm-latency.mjs",
+    "accept:host": "node scripts/acceptance/host.mjs"
   },
   "engines": {
-    "node": ">=22"
+    "node": ">=22",
+    "dsh": ">=0.2.2-rc.5"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-sidebar-right"
+      ]
+    }
   }
 }

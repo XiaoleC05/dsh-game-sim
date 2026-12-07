@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "博弈推演",
+    "description": "一句话开一局多角色博弈推演：逐轮策略、收益、降级与延迟，产出 report.md / summary.csv / trace.json。离线可用，无需 API Key。"
+  }
+}
