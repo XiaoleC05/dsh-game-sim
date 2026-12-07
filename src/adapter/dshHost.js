@@ -381,23 +381,30 @@ export function createHostPlugin(ctx, config = {}) {
     }
   }
 
+  /**
+   * 挂载面板。宿主服务是异步激活的：刚 apply 时 ctx.get('webServer') 往往还没有，
+   * 所以这里不抢跑独立端口，而是等一个宽限期；期内挂上同源路由就不再监听了。
+   */
   function registerPanel() {
     if (config.route === false) return;
-    let tried = false;
     if (typeof ctx.inject === 'function') {
       try {
         ctx.inject(['webServer'], (child) => {
           const webServer = child?.webServer ?? (typeof child?.get === 'function' ? child.get('webServer') : undefined);
-          tried = true;
-          if (!mountPanel(webServer)) void startStandalonePanel();
+          mountPanel(webServer);
         });
       } catch {
         // 注入不可用则退回一次性查询
       }
     }
-    if (!panelMounted && !tried) {
-      if (!mountPanel(readService(ctx, 'webServer'))) void startStandalonePanel();
-    }
+    if (!panelMounted) mountPanel(readService(ctx, 'webServer'));
+    if (panelMounted) return;
+    const grace = Number(config.standaloneGraceMs ?? 1500);
+    const timer = setTimeout(() => {
+      void startStandalonePanel();
+    }, Number.isFinite(grace) && grace >= 0 ? grace : 1500);
+    timer.unref?.();
+    disposers.push(() => clearTimeout(timer));
   }
   return {
     version: VERSION,
@@ -414,7 +421,6 @@ export function createHostPlugin(ctx, config = {}) {
       registerCommands();
       registerTools();
       registerPanel();
-      await startStandalonePanel();
       return () => {
         for (const dispose of disposers.splice(0)) {
           try {

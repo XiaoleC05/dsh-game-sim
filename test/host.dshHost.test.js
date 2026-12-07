@@ -148,9 +148,11 @@ function fakeResponse() {
 test('面板以 /gamesim 前缀挂到 webServer：页面、接口、地址路由都就位，且不再额外监听', async () => {
   const routes = new Map();
   const { ctx } = makeCtx({ webServer: makeWebServer(routes) });
-  const plugin = createHostPlugin(ctx, { panel: false });
+  const plugin = createHostPlugin(ctx, { panel: false, standaloneGraceMs: 40 });
   const dispose = await plugin.activate();
   assert.equal(plugin.mounted, true);
+  await new Promise((resolve) => setTimeout(resolve, 90));
+  assert.equal(plugin.panelUrl, null, '宽限期后也不该起独立端口');
   assert.equal(plugin.panelUrl, null, '同源挂载时不该再开端口');
   assert.ok(routes.has(MOUNT_PATH), '前缀路由缺失');
   assert.ok(routes.has(PANEL_ROUTE), '地址路由缺失');
