@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>博弈推演 · 面板</title>
+<style>
+  :root {
+    --bg: #f6f7f9;
+    --card: #ffffff;
+    --line: #e3e6ea;
+    --ink: #1b1f24;
+    --muted: #6b7280;
+    --accent: #2563eb;
+    --warn: #b45309;
+    --ok: #15803d;
+    --radius: 10px;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--ink);
+    font: 14px/1.6 "Segoe UI", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
+  }
+  header {
+    display: flex; align-items: baseline; gap: 12px;
+    padding: 14px 20px; border-bottom: 1px solid var(--line); background: var(--card);
+  }
+  header h1 { font-size: 16px; margin: 0; font-weight: 600; }
+  header .hint { color: var(--muted); font-size: 12px; }
+  .layout { display: grid; grid-template-columns: 280px minmax(0, 1fr); gap: 16px; padding: 16px 20px 40px; align-items: start; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); padding: 14px; margin-bottom: 14px; }
+  .card h2 { font-size: 13px; margin: 0 0 10px; color: var(--muted); font-weight: 600; letter-spacing: .02em; }
+  label { display: block; font-size: 12px; color: var(--muted); margin: 8px 0 4px; }
+  input, select, button { font: inherit; }
+  input, select { width: 100%; padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px; background: #fff; color: var(--ink); }
+  button { padding: 6px 12px; border: 1px solid var(--line); border-radius: 6px; background: #fff; cursor: pointer; }
+  button:hover { border-color: #c7ccd3; }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  button.primary:hover { background: #1d4ed8; }
+  button:disabled { opacity: .5; cursor: not-allowed; }
+  .row { display: flex; gap: 8px; flex-wrap: wrap; }
+  .row > * { flex: 1 1 auto; }
+  .run-item { display: block; width: 100%; text-align: left; padding: 8px; margin-bottom: 6px; border-radius: 8px; }
+  .run-item.active { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
+  .run-item small { display: block; color: var(--muted); font-size: 11px; }
+  .pill { display: inline-flex; align-items: center; gap: 6px; padding: 2px 8px; border-radius: 999px; font-size: 12px; border: 1px solid var(--line); background: #fff; }
+  .pill.ok { color: var(--ok); border-color: #bbf7d0; background: #f0fdf4; }
+  .pill.warn { color: var(--warn); border-color: #fde68a; background: #fffbeb; }
+  .pill.degraded { color: var(--muted); border-style: dashed; background: #f3f4f6; }
+  td.degraded-cell { color: var(--warn); font-weight: 600; }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  th, td { text-align: left; padding: 5px 6px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+  th { color: var(--muted); font-weight: 500; font-size: 12px; }
+  td.num { font-variant-numeric: tabular-nums; }
+  .muted { color: var(--muted); }
+  .empty { color: var(--muted); padding: 12px 0; }
+  .badges { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 12px; }
+  .chart { width: 100%; height: 140px; display: block; }
+  .bars { display: grid; gap: 6px; }
+  .bar { display: grid; grid-template-columns: 92px 1fr 64px; align-items: center; gap: 8px; font-size: 12px; }
+  .bar .track { background: #eef1f5; border-radius: 999px; height: 10px; overflow: hidden; }
+  .bar .fill { height: 100%; background: var(--accent); }
+  .bar .fill.neg { background: var(--warn); }
+  .frame { border-left: 3px solid var(--line); padding-left: 10px; margin-top: 8px; }
+  .toast { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); background: #111827; color: #fff; padding: 8px 14px; border-radius: 8px; font-size: 13px; opacity: 0; transition: opacity .2s; pointer-events: none; }
+  .toast.show { opacity: .95; }
+</style>
+</head>
+<body>
+<header>
+  <h1>博弈推演</h1>
+  <span class="hint" id="conn">未连接</span>
+</header>
+<main class="layout">
+  <aside>
+    <div class="card" id="setup-card"><h2>开一局</h2><div id="setup"></div></div>
+    <div class="card"><h2>历史</h2><div id="history"></div></div>
+  </aside>
+  <section>
+    <div class="card">
+      <h2>状态</h2>
+      <div class="badges" id="badges"></div>
+      <div id="live"></div>
+    </div>
+    <div class="card"><h2>收敛（各轮最大增益）</h2><div id="chart-convergence"></div></div>
+    <div class="card"><h2>终局收益</h2><div id="chart-payoff"></div></div>
+    <div class="card"><h2>回放</h2><div id="replay"></div></div>
+  </section>
+</main>
+<div class="toast" id="toast"></div>
+<script type="module" src="/assets/app.js"></script>
+</body>
+</html>

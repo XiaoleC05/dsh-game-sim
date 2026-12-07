@@ -1,0 +1,229 @@
+# 设计冻结面（v2）
+
+本文件记录 M1 起生效的冻结接口与场景数学。修改任何一条都要同步改单测与验收脚本。
+
+## 依赖方向
+
+```
+src/kernel  ←  src/engine  ←  src/adapter  ←  index.js / bin / client.js
+纯函数         编排          宿主与 I/O        装配
+```
+
+- `kernel` 禁止 `node:fs`、`node:http`、`Date.now()`、`Math.random()`、任何 `ctx.*`（`test/kernel.purity.test.js` 静态扫描）。
+- `engine` 只依赖 `kernel` 与 `HostPort` 契约，不 import `adapter`。
+- `client.js` 运行在浏览器，只经由本地面板服务与 `src/panel/` 通信，**不得引用 `adapter`**。
+
+## kernel 冻结签名
+
+```js
+validateScenario(scenario) -> { ok, errors: string[] }
+settle(scenario, roundStrategies, state?) -> { payoffs, utilities, nextState }
+bestResponse(scenario, currentState, roleId, seed?, options?) -> { strategy, distribution, expectedUtility, expected }
+intentToMixedStrategy(strategies, intent, temperature?) -> Record<string, number>
+solve(scenario, opts) -> { rounds[], converged, epsilon, reason, firstEquilibriumRound, finalState }
+evaluateTermination(scenario, records) -> { done, reason, deferred }
+stepRole(scenario, state, roleId, strategy) -> state
+finalizeRound(scenario, state, roundStrategies, options?) -> { payoffs, utilities, gains, maxGain, state, signature, strategies }
+```
+
+## 动力学
+
+轮流最优响应：每轮按顺序让每个角色改投自己的最优响应；`rounds.min` 之前只记录 `firstEquilibriumRound`、不提前结束。
+
+终止判定优先级：`epsilon`（ε-纳什）> `stable`（稳定窗口）> `cycle`（环，只与非相邻轮次比对）> `maxRounds`（硬上限）。
+
+## 三场景数学
+
+**架构选型**
+
+```
+π_i = 100·Σ_d w_i,d · v(σ_i,d) − λ·mean_j incompat(σ_i,σ_j),  λ=40（可调）
+```
+
+参数（默认值）：`deadline 0.5 / opsMaturity 0.4 / securityReq 0.5 / legacy 0.4 / teamSize 5`；`3/4` 人会按裁剪表去角色。
+
+**采购议价**
+
+```
+p* = Σ w_i·p_i ，t* = Σ w_i·t_i ，s* = (30−t*)/30
+δ  = min(1, 0.5·mean|p_i−p*|/0.225 + 0.5·mean|t_i−t*|/15)
+π_i = V_i(p*,t*) − 30·δ² − 6·(0.5·|p_i−p*|/0.45 + 0.5·|t_i−t*|/30)
+报告用谈崩风险 q = 0.4·δ²（不进收益，避免"故意掀桌"成为策略）
+```
+
+`V_buyer = 118+42D −100p* −60·max(0,(t*−τ)/15) −55·max(0,1−p*) −20·max(0,s*)`，`τ = 30−12D`；
+`V_supplier = 100p* −62(1+0.25(1−p*)) −26·max(0,s*) −90R²`，`R = 0.6·max(0,1−p*)+0.45·max(0,s*)`；
+`V_logistics = 18 +26·max(0,s*) +10·max(0,−s*) −32·max(0,s*) −26·max(0,s*)²`。
+
+**公共品治理**
+
+```
+π_i = E − k_i·x_i + (m+g)·Σx_j + B·1[Σx_j ≥ θ] − ρ·max(0,(mean_{j≠i} x_j − x_i)/100)
+E=100, m=0.60, B=60, ρ=25, θ=ratio·100·N, k_i ∈ [0.9,1.1]（由 seed 派生）
+```
+
+实测：`g=0` 时全 0 与全 100 都是纳什（双稳态，默认落低均衡）；`g≥0.2` 时从随机起点都到全 100。
+
+审计事件的演示档取 **`g=0.6`**：全 0 状态下单角色加码 100 的净收益是 `(m+g−k_i)·100`，破局条件是 `m+g > max k_i`，即 `1.20 > 1.10` 严格成立。取 `g=0.5` 时恰好 `1.10 = 1.10`，与 `k_i=1.1` 的角色打平，要靠并列取舍才可能跳变——不留这个隐患。
+
+## 宿主接入（M2 起用，已核实 DSH 0.2.2-rc.5）
+
+- 斜杠命令：`ctx.commands.register({ name, description, input, handler })`，注册前用 `ctx.commands.list` 探测同名冲突，命中则只注册 `gamesim.*`。
+- 模型工具：`ctx.tools.register(defineTool(...))`，自然语言入口走工具，离线槽位解析同时供命令与工具复用。
+- 长任务：`ctx.jobs.start({ kind, label, owner, run })`，逐轮摘要在作业输出环里流式展示。
+- LLM：`ctx.llm.stream(GenerateOptions)` 优先，回落环境变量 Key 的 OpenAI 兼容 `fetch`。
+- 面板：右栏 tab（`ctx.sidebarRightTabs.register` + `sidebar.right.pane.tab`）+ 原生 DOM 面板，React 只在 `client.js` 里做 ~60 行宿主壳。
+- 打包：`package.json` 的 `dsh.bundle.patch` 指向 `cordis.patch.yml`（文件名不变）。
+
+## 评审对齐记录
+
+1. `step` 拆成 `stepRole`（单角色）与 `finalizeRound`（收口）——轮流调度与 LLM 异步出招都靠它。
+2. 公共品演示档位取 `g=0.6`，破局判据 `m+g > max k_i`（`1.20 > 1.10`）；`g=0.5` 会与 `k_i=1.1` 打平，单测 `kernel.payoff` 里钉住了这条。
+3. `firstEquilibriumRound` 记录真实收敛轮次，`rounds.min=3` 只影响何时停止，不篡改收敛速度。
+## engine 冻结签名（M2 起生效）
+
+```js
+createEngine(host) -> { run(scenario, options), intervene(runId, action), list(), replay(runId, cursor), verifyReport(runId) }
+runSimulation(scenario, { host, runId, controller, seed, maxRounds, order, source, onEvent }) -> summary
+createRunController(runId) -> { submit(action), gate(), drain(), finish(), status, pending }
+foldEvents(events) -> { meta, rounds[], interventions[], errors[], result, events }
+replay(trace, cursor) -> { ok, cursor, total, strategies, payoffs, utilities, gains, maxGain, intervened }
+buildReport({ scenario, trace }) -> markdown
+buildSummaryCsv({ scenario, trace }) -> csv
+verifyAnchors(reportText, trace) -> { found, failures, ok }
+```
+
+### HostPort（引擎唯一可见的外部能力）
+
+```js
+{
+  now(): number,
+  log(line): void,
+  artifacts: {
+    appendEvent(runId, event): Promise<void>,
+    writeSnapshot(runId, trace): Promise<string>,
+    writeReport(runId, text): Promise<string>,
+    writeCsv(runId, text): Promise<string>,
+    readTrace(runId): Promise<trace|null>,
+    readReport(runId): Promise<string>,
+    readEvents(runId): Promise<event[]>
+  },
+  llm?: { stream(options): AsyncIterable }
+}
+```
+
+`writeSnapshot` / `writeReport` / `writeCsv` 在 adapter 里统一做原子写（同目录临时文件 + rename），落盘路径由 adapter 决定，引擎只拿返回值。
+
+### 事件与真源
+
+事件信封：`{ seq, ts, runId, round, type, payload }`，类型固定为 `run.start / round.start / agent.intent / settle / round.end / intervene / terminate / error`。
+
+- `trace.jsonl` 追加写、行即事件，是唯一真源；`trace.json` 是结束时的 `foldEvents` 快照。
+- `readTrace` 读快照失败（缺失、半截、结构不符）时自动折叠 jsonl 重建，并带 `rebuilt: true`。
+- `rounds.min` 期间不提前终止，但 `firstEquilibriumRound` 照常记录首次 ε-纳什轮次，报告据此区分「真实收敛速度」与「保持展示」。
+
+### 报告锚点
+
+格式 `[r<轮次>/<roleId>/<field>]=<值>`，field ∈ `strategy|payoff|utility|gain`。`verifyAnchors` 用严格白名单正则取值并逐条比对 trace，`<工作区>` 内任何一条对不上即返回失败；CLI 与验收脚本都把它当硬门槛。
+
+### 干预
+
+- 动作：`pause` / `resume` 立即生效；`setGoal` / `injectEvent` 排队到下一轮边界。
+- `injectEvent` 只接受点分路径（拒绝 `__` 片段），落地时不可变写场景并产出 `{path, before, after}` diff。
+- solver 通道下 `setGoal` 的 diff 会写明「当前通道不读取目标」，不假装生效。
+- `injectEvent` 改了收益结构即视作换了博弈：`firstEquilibriumRound` 清零并从该轮重新计数，避免「注入前已均衡」与注入后的走势混在一起。
+
+## M3 面板与 SSE
+
+### 服务边界
+
+- `src/adapter/panelServer.js` 只绑定 `127.0.0.1`，从 `57410` 起逐端口尝试，全被占用则抛错；
+- 静态资源只从 `src/panel/` 出，先 `resolve` 再比对前缀，路径穿越返回 404；
+- 面板脚本全部是浏览器原生 ES Module，`test/panel.wiring.test.js` 校验相对导入都能落到真实导出，`repo.deps.guard.test.js` 禁止它们 import `node:*`、`adapter`、`engine`。
+
+### HTTP
+
+```
+GET  /                        面板页
+GET  /assets/*                面板脚本与静态资源
+GET  /api/health              端口自检
+GET  /api/scenarios           场景 id 列表
+GET  /api/runs                运行列表（含 status/scenarioId/rounds/converged）
+POST /api/runs                { scenarioId, seed, rounds?, params?, demoInjection? }
+GET  /api/runs/:id            meta + result + rounds + interventions
+GET  /api/runs/:id/stream     SSE
+POST /api/runs/:id/intervene  { type: pause|resume|setGoal|injectEvent, ... }
+```
+
+### SSE 时序
+
+不用内存订阅表，直接读盘上的 `trace.jsonl`，因此 CLI 起的局、重启前的局都能接上：
+
+1. 立刻写响应头并 `flushHeaders()`，先发一行注释维持连接；
+2. 全量读 `trace.jsonl`，按 `seq` 顺序重放：`run.start → meta`、`settle → round`、`intervene → intervene`、`terminate → done`；
+3. 未见 `terminate` 就每 120ms 只解析新增行（记录已处理行号，不重复推）；
+4. 见到 `terminate` 发 `done` 并 `res.end()`；25 次轮询仍读不到文件则发 `error` 后关闭；
+5. 轮询定时器 `unref()`，客户端断开时清掉，不留悬挂句柄。
+
+`intervened` 按 `intervene` 事件出现的轮次集合标记到对应的 `round` 载荷上，面板不自己猜。
+
+### 演示档 g=0.6
+
+`POST /api/runs` 带 `demoInjection: 'g06'`（仅 governance）时，场景以 `subsidy=0` 开局；引擎 `onEvent` 收到第 1 轮 `round.end` 后调用 `engine.intervene(runId, {type:'injectEvent', path:'payoff.data.subsidy', value:0.6})`，动作在第 2 轮 `drain()` 时落地，生成 diff 并写 `intervene` 事件。验收脚本据此断言贡献从 0 抬到 400，且同种子对照局同期仍为 0。
+
+### M4 占位
+
+顶部的「降级」徽章与 `.pill.degraded` 灰显样式已经就位，值恒为 0。M4 在 `agent.intent` 载荷补 `channel`、`latencyMs`、`degraded` 后，面板把每一轮的降级计数与真实延迟点亮即可，不需要改结构。
+
+## M4 模型通道
+
+### 分层与注入
+
+引擎不认识任何 SDK：`runSimulation(scenario, { channel, intent, llmTimeoutMs, breakerMs })`，`intent` 是 `async ({ scenario, agent, round, lastStrategies, history, seed }) => ({ ok, strategy, distribution? }) | { ok:false, reason }` 的函数式端口。适配器 `src/adapter/llm.js` 实现它（DSH `host.llm.stream` 优先、OpenAI 兼容 HTTP 兜底），所以 `engine` 依旧不 import `adapter`。
+
+### 通道选择
+
+`detectRoute({ host, env })`：有 `host.llm.stream` → `{ engine:'llm', via:'host' }`；有 `GAMESIM_LLM_API_KEY` → `via:'http'`；都没有 → `{ engine:'solver' }`。Key 只从环境变量读，不写文件、不进 trace、不进报告。
+
+### 时间预算
+
+| 层级 | 机制 | 默认值 |
+|---|---|---|
+| 单次调用 | 适配器 `AbortController` + `Promise.race` | 8000 ms |
+| 单次调用兜底 | 引擎 `withDeadline` 再包一层，端口卡死也不拖住整局 | `llmTimeoutMs` |
+| 整局 | 超过 `breakerMs` 后剩余轮次全部走 solver，并记 `breakerAtRound` | 75000 ms |
+
+两层超时都故意不 `unref` 定时器：它们是「必须等人」的，提前放空事件循环会让测试与 CLI 直接假完成。
+
+### 降级矩阵
+
+| 情况 | 判定 | 兜底 | 记录 |
+|---|---|---|---|
+| 超时 | 适配器或引擎超时 | 上一轮策略 / 首轮均匀 | `degradedReason=LLM_TIMEOUT` |
+| 网络错、HTTP 非 2xx | 抛错并带 `reason` | 同上 | `LLM_ERROR` |
+| JSON 修不回来 | 本地修复失败 | 同上 | `LLM_BAD_JSON`，附 `raw` 前 400 字符 |
+| 策略越界 | 不在 `agent.strategies` 里 | 同上 | `LLM_OUT_OF_RANGE` |
+| 全局熔断 | 耗时 > `breakerMs` | 后续全部 solver | `LLM_BREAKER` + `breakerAtRound` |
+| 无通道 | `route()` 回 solver | 整局 solver | 无降级，`channel=solver` |
+
+兜底只用本地数据，不做任何重试；`fallback` 字段标明是 `previous` 还是 `uniform`。
+
+### 落点
+
+- `agent.intent.payload`：`engine`、`channel`（请求通道）、`degraded`、`degradedReason`、`latencyMs`、`fallback`；
+- `foldEvents` 在轮次上汇总 `degraded`、`degradedCount`、`latencyMs`、`engines`；
+- `terminate.payload`：`channel`、`degradedRounds[]`、`degradedIntents`、`breakerAtRound`、`elapsedMs`、`avgLatencyMs`、`maxLatencyMs`；
+- `summary.csv` 逐行写 `engine,channel,...,degraded,intervened,latencyMs`；
+- `report.md` 增「通道与降级」小节与逐轮降级数/延迟列，锚点规则不变；
+- 面板：通道徽标、降级计数（>0 才灰显）、平均延迟、逐轮降级/延迟列，`degradedCount>0` 的行标黄。
+
+### 混排
+
+`channel='mixed'` 时按角色顺序奇偶分配：偶数位走 llm、奇数位走 solver，同轮两种来源并存，`engine` 字段逐条标明，便于在同一局里对比。
+
+### 覆盖
+
+- `test/adapter.llm.test.js`：路由、JSON 修复、策略校验、host 流、HTTP SSE 分片、超时、坏 JSON、无通道（9 项）；
+- `test/engine.llm.test.js`：正常流式、8s 硬超时、坏 JSON 降级、75s 熔断、mixed 混排、solver 不受影响（6 项）；
+- `test/panel.server.test.js`：带通道的面板载荷、无通道时降级说明；
+- `scripts/acceptance/llm-latency.mjs`：本机 SSE 桩服务跑真实 fetch 路径，验 AC3 与熔断（11 项）。

@@ -1,0 +1,22 @@
+{
+  "name": "@local/dsh-game-sim",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "多角色博弈推演：轮流最优响应 + 可插拔 LLM 通道，离线可用。",
+  "exports": {
+    ".": "./src/kernel/index.js",
+    "./kernel": "./src/kernel/index.js"
+  },
+  "scripts": {
+    "test": "node --test \"test/**/*.test.js\"",
+    "accept:converge": "node scripts/acceptance/converge.mjs",
+    "accept:artifacts": "node scripts/acceptance/artifacts.mjs",
+    "panel": "node bin/gamesim.js panel",
+    "accept:panel": "node scripts/acceptance/panel.mjs",
+    "accept:llm": "node scripts/acceptance/llm-latency.mjs"
+  },
+  "engines": {
+    "node": ">=22"
+  }
+}
