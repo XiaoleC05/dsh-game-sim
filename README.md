@@ -1,5 +1,8 @@
 # dsh-game-sim
 
+[![CI](https://github.com/XiaoleC05/dsh-game-sim/actions/workflows/ci.yml/badge.svg)](https://github.com/XiaoleC05/dsh-game-sim/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+
 在 DSH 工作区里跑一场多方博弈推演：每一轮谁选了什么、拿了多少分，结束后有报告、CSV 与全量轨迹。**没有 API Key 也能跑完**。
 
 ## 现在能用（M4：内核 + 引擎 + 离线 CLI + 本地面板 + 模型通道）

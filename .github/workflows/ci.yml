@@ -1,0 +1,41 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: "测试与四项验收 / node ${{ matrix.node }}"
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        node: [22]
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+
+      - name: 单元与集成测试
+        run: npm test
+
+      - name: 验收 · 收敛（60 局）
+        run: npm run accept:converge
+
+      - name: 验收 · 产物与确定性（25 项）
+        run: npm run accept:artifacts
+
+      - name: 验收 · 面板 HTTP/SSE（14 项）
+        run: npm run accept:panel
+
+      - name: 验收 · 模型通道降级与熔断（11 项）
+        run: npm run accept:llm

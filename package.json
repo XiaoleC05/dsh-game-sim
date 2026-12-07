@@ -4,6 +4,12 @@
   "private": true,
   "type": "module",
   "description": "多角色博弈推演：轮流最优响应 + 可插拔 LLM 通道，离线可用。",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/XiaoleC05/dsh-game-sim.git"
+  },
+  "keywords": ["dsh", "dsh-plugin", "game-theory", "multi-agent", "simulation"],
   "exports": {
     ".": "./src/kernel/index.js",
     "./kernel": "./src/kernel/index.js"
