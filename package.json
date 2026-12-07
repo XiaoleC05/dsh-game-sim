@@ -39,7 +39,8 @@
     "panel": "node bin/gamesim.js panel",
     "accept:panel": "node scripts/acceptance/panel.mjs",
     "accept:llm": "node scripts/acceptance/llm-latency.mjs",
-    "accept:host": "node scripts/acceptance/host.mjs"
+    "accept:host": "node scripts/acceptance/host.mjs",
+    "accept:live": "node scripts/acceptance/live.mjs"
   },
   "engines": {
     "node": ">=22",

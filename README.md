@@ -15,6 +15,7 @@ node scripts/acceptance/artifacts.mjs   # 产物、锚点、崩溃恢复、确�
 node scripts/acceptance/panel.mjs       # 面板 HTTP/SSE 与 g=0.6 跃迁（14 项）
 node scripts/acceptance/llm-latency.mjs # 模型通道延迟/降级/熔断/混排（11 项，本机 SSE 桩，无需 Key）
 node scripts/acceptance/host.mjs        # 同源面板 + 双入口 + SSE/游标 + 卸载（14 项）
+node scripts/acceptance/live.mjs http://127.0.0.1:<端口>   # 打一台真机在跑的 DSH（10 项）
 node bin/gamesim.js run --scenario arch --seed 42
 node bin/gamesim.js run --scenario gov --channel mixed   # 没有 Key 会自动回退 solver
 node bin/gamesim.js panel               # 起本地面板
@@ -116,7 +117,8 @@ DSH 里装了带 `ctx.llm` 的宿主时，`route()` 会优先走宿主端口，�
 - `/sim` 注册前先问 `ctx.commands.list()`，名字已被占用就让位并记一条 info，不抢不抛错。
 - 有 `ctx.jobs` 就把整局放进 `jobs.start({ kind: 'gamesim' })`，逐轮「第 N 轮最大增益」写进作业进度环；没有作业服务就同步跑，行为一致（`test/host.dshHost.test.js` 两个分支都覆盖）。
 - 有 `ctx.llm.stream` 就注入成 `LlmPort`（`src/adapter/dshLlm.js` 只做内容块转换与 chunk 归一化），`channel: llm|mixed` 即可用，无需环境变量 Key；没有 llm 服务则按 M4 规则回落 `solver`。
-- 面板同源挂载：宿主用 `webServer.register({ kind: 'prefix', path: '/gamesim' })` 把 `createPanelHandler()` 挂上去，页面在 `/gamesim/panel`、接口在 `/gamesim/api/*`，**不再起 57410 端口**；`/gamesim/panel-url` 只用来告诉浏览器壳去哪个相对路径。
+- 面板同源挂载：宿主用 `webServer.register({ kind: 'prefix', path: '/gamesim' })` 把 `createPanelHandler()` 挂上去，页面在 `/gamesim/panel`、接口在 `/gamesim/api/*`，**正常路径下不起任何独立端口**；`/gamesim/panel-url` 只用来告诉浏览器壳去哪个相对路径。
+- 独立端口只作兜底：`apply` 时 `ctx.get('webServer')` 往往还没就绪，所以先挂同源；`standaloneGraceMs`（默认 1500ms）内没挂上才 `createPanelServer`。这个竞态曾经真机复现过——同源与 57412 同时存在，`df11364` 修掉。
 - 一份 handler 两处用：`bin/gamesim.js panel` 仍走 `createPanelServer`（监听 + 端口顺延），DSH 里走 `createPanelHandler`（无监听）。`basePath` 把 `/gamesim` 前缀剥掉，路由逻辑只有一份。
 - 直播有两条通道：SSE `/gamesim/api/runs/:id/stream`，以及增量游标 `/gamesim/api/runs/:id/events?after=<seq>`（只回拉新事件，SSE 被中间层缓冲时兜底）。
 - 配色跟随主题：`src/panel/index.html` 用 `var(--dsw-alias-bg-base, #f6f7f9)` 这类写法，在 DSH 里自动读主题 token，独立网页回落到默认色。
