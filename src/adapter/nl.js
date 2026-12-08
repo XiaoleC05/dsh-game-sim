@@ -1,5 +1,8 @@
 // 离线自然语言入口：把一句话拆成场景 / 种子 / 轮次 / 通道四个槽位，纯函数、零 I/O。
+// 通用骨架（auto:）优先：命中数超过经典场景时走自动建模，否则落回经典枚举。
 // 关键词命中数决定场景；显式参数（seed=7、5 轮、用模型）优先于默认值。
+
+import { matchSkeleton } from '../kernel/scenarios/authored.js';
 
 const SCENARIOS = [
   {
@@ -70,20 +73,25 @@ export function parseSlots(text, options = {}) {
   const raw = String(text ?? '').trim();
   const lower = raw.toLowerCase();
   const ranked = scoreScenarios(raw);
-  const scenarioId = ranked.length > 0 ? ranked[0].id : (options.defaultScenario ?? 'architecture');
-  const ambiguous = ranked.length > 1 && ranked[0].hits.length === ranked[1].hits.length;
+  const auto = matchSkeleton(raw);
+  const classicHits = ranked.length > 0 ? ranked[0].hits.length : 0;
+  const useAuto = auto !== null && auto.hits.length > classicHits;
+  const scenarioId = useAuto ? auto.id : ranked.length > 0 ? ranked[0].id : (options.defaultScenario ?? 'auto:align');
+  const ambiguous = !useAuto && ranked.length > 1 && ranked[0].hits.length === ranked[1].hits.length;
   const seed = firstInt(lower, [/seed\s*[=:：]?\s*(\d+)/, /种子\s*[=:：]?\s*(\d+)/, /#\s*(\d+)/]);
   const rounds = firstInt(lower, [/(\d+)\s*轮/, /rounds?\s*[=:：]?\s*(\d+)/]);
   const channel = detectChannel(raw);
   const cap = options.maxRounds ?? 24;
+  const unmatched = !useAuto && ranked.length === 0;
   return {
     scenarioId,
     seed,
     rounds: rounds === null ? null : Math.min(rounds, cap),
     channel,
     goal: raw.length > 200 ? raw.slice(0, 200) : raw,
-    matched: ranked.length > 0 ? ranked[0].hits : [],
+    matched: useAuto ? auto.hits : ranked.length > 0 ? ranked[0].hits : [],
     ambiguous,
+    unmatched,
   };
 }
 
@@ -94,5 +102,6 @@ export function describeSlots(slots) {
   if (slots.rounds !== null) parts.push('轮次=' + slots.rounds);
   parts.push('通道=' + slots.channel);
   if (slots.matched.length > 0) parts.push('关键词=' + slots.matched.join('/'));
+  if (slots.unmatched) parts.push('未识别结构，按通用对齐兜底');
   return parts.join(' · ');
 }

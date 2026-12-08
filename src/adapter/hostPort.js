@@ -19,7 +19,9 @@ export function createHostPort(options = {}) {
     ...(options.llm ? { llm: options.llm } : {}),
     nextRunId(scenario) {
       const stamp = new Date(this.now()).toISOString().replace(/[:.]/g, '-');
-      return stamp + '-' + scenario.id + '-' + randomBytes(2).toString('hex');
+      // 自动骨架的 id 形如 auto:aa-cost，冒号不能进目录名。
+      const slug = String(scenario.id).replace(/[^A-Za-z0-9._-]+/g, '-');
+      return stamp + '-' + slug + '-' + randomBytes(2).toString('hex');
     },
   };
 }

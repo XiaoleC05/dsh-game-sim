@@ -5,7 +5,8 @@ import { createHostPort } from '../src/adapter/hostPort.js';
 import { createEngine } from '../src/engine/index.js';
 import { createPanelServer } from '../src/adapter/panelServer.js';
 import { createLlmChannel } from '../src/adapter/llm.js';
-import { createScenario, SCENARIO_IDS } from '../src/kernel/index.js';
+import { createScenario, SCENARIO_IDS, isKnownScenarioId } from '../src/kernel/index.js';
+import { parseSlots } from '../src/adapter/nl.js';
 
 const ALIASES = {
   architecture: 'architecture',
@@ -44,6 +45,7 @@ async function main(argv) {
       at: { type: 'string' },
       port: { type: 'string' },
       channel: { type: 'string' },
+      text: { type: 'string' },
       model: { type: 'string' },
     },
   });
@@ -55,9 +57,9 @@ async function main(argv) {
   const engine = createEngine(host);
 
   if (command === 'run') {
-    const key = values.scenario ?? 'architecture';
-    const id = ALIASES[key];
-    if (!id) throw new Error('未知场景：' + key + '，可选 ' + SCENARIO_IDS.join(' / '));
+    // --text 走通用层：一句话判定骨架；--scenario 支持 auto:xxx 与别名。
+    const id = values.text ? parseSlots(values.text).scenarioId : (ALIASES[values.scenario] ?? values.scenario ?? 'architecture');
+    if (!isKnownScenarioId(id)) throw new Error('未知场景：' + String(values.scenario) + '，可选 ' + SCENARIO_IDS.join(' / ') + ' 或 auto:<骨架>');
     const seed = Number(values.seed ?? 1);
     const wanted = values.channel ?? 'solver';
     if (!['solver', 'llm', 'mixed'].includes(wanted)) throw new Error('未知通道：' + wanted + '，可选 solver / llm / mixed');
@@ -71,7 +73,7 @@ async function main(argv) {
       maxRounds: values.rounds ? Number(values.rounds) : undefined,
     });
     host.log('runId   ' + result.runId);
-    host.log('场景    ' + id + '（seed ' + seed + '）');
+    host.log('场景    ' + scenario.name + '（' + id + ' · seed ' + seed + '）');
     host.log('结果    ' + (result.converged ? '收敛' : '未收敛') + ' · ' + result.reason + ' · ' + result.rounds + ' 轮 · 首次均衡第 ' + result.firstEquilibriumRound + ' 轮');
     host.log('通道    ' + result.channel + (llm.route.engine === 'llm' ? '（' + llm.via + ' · ' + llm.model + '）' : '（未配置模型通道）'));
     host.log('降级    ' + result.degradedIntents + ' 次' + (result.degradedRounds.length ? '，涉及第 ' + result.degradedRounds.join('、') + ' 轮' : '') + (result.breakerAtRound ? '；第 ' + result.breakerAtRound + ' 轮起熔断切回 solver' : ''));

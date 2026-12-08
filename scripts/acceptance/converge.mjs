@@ -1,8 +1,8 @@
-import { createScenario, solve, settle, bestResponse, validateScenario } from '../../src/kernel/index.js';
+import { createScenario, solve, settle, bestResponse, validateScenario, AUTO_OPTIONS } from '../../src/kernel/index.js';
 import { makeRng } from '../../src/kernel/rng.js';
 
 const COMBOS = 20;
-const SCENARIOS = ['architecture', 'procurement', 'governance', 'everyday', 'devteam'];
+const SCENARIOS = ['architecture', 'procurement', 'governance', 'everyday', 'devteam', ...AUTO_OPTIONS.map((item) => item.id)];
 
 function isPureNE(scenario, profile) {
   const { utilities } = settle(scenario, profile);
@@ -34,6 +34,7 @@ function randomParams(id, rng) {
       privateWeight: Number(rng().toFixed(3)),
     };
   }
+  if (id.startsWith('auto:')) return {};
   if (id === 'devteam') {
     return {
       teamSize: 3 + Math.floor(rng() * 3),

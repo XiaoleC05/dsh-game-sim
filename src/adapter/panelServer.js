@@ -3,7 +3,8 @@ import { readFile } from 'node:fs/promises';
 import { extname, join, normalize, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { ERRORS, EVENT } from '../shared/constants.js';
-import { createScenario, SCENARIO_IDS } from '../kernel/scenarios/index.js';
+import { createScenario, SCENARIO_IDS, isKnownScenarioId, AUTO_OPTIONS } from '../kernel/scenarios/index.js';
+import { parseSlots } from './nl.js';
 import { createLlmChannel } from './llm.js';
 
 export const DEFAULT_PORT = 57410;
@@ -291,7 +292,7 @@ export function createPanelServer(options) {
       return;
     }
     if (req.method === 'GET' && path === '/api/scenarios') {
-      sendJson(res, 200, { ok: true, ids: SCENARIO_IDS });
+      sendJson(res, 200, { ok: true, ids: SCENARIO_IDS, auto: AUTO_OPTIONS, default: 'auto:align' });
       return;
     }
     if (req.method === 'GET' && path === '/api/runs') {
@@ -301,13 +302,16 @@ export function createPanelServer(options) {
     if (req.method === 'POST' && path === '/api/runs') {
       try {
         const body = await readJsonBody(req);
-        if (!SCENARIO_IDS.includes(body.scenarioId)) {
-          sendJson(res, 400, { ok: false, message: '未知场景：' + String(body.scenarioId) });
+        // 没选场景就给一句话，由离线解析器决定骨架。
+        const text = typeof body.text === 'string' ? body.text.trim() : '';
+        const scenarioId = body.scenarioId || (text ? parseSlots(text).scenarioId : '');
+        if (!isKnownScenarioId(scenarioId)) {
+          sendJson(res, 400, { ok: false, message: '未知场景：' + String(scenarioId || body.scenarioId) });
           return;
         }
         const seed = Number(body.seed ?? 1);
         const demo = body.demoInjection === 'g06';
-        if (demo && body.scenarioId !== 'governance') {
+        if (demo && scenarioId !== 'governance') {
           sendJson(res, 400, { ok: false, message: '演示注入只用于 governance 场景' });
           return;
         }
@@ -318,7 +322,7 @@ export function createPanelServer(options) {
         }
         const channel = wanted !== 'solver' && llm.route.engine === 'solver' ? 'solver' : wanted;
         const params = demo ? { ...(body.params ?? {}), subsidy: 0 } : body.params ?? {};
-        const scenario = createScenario(body.scenarioId, params, seed);
+        const scenario = createScenario(scenarioId, params, seed);
         const runId = host.nextRunId(scenario);
         // 演示档：先以 subsidy=0 开局，第 1 轮结束排队注入 0.6，第 2 轮起生效。
         let injected = false;

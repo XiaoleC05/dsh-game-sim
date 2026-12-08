@@ -118,6 +118,9 @@ try {
   check('/sim 命令入口跑通', answer.kind === 'success' && /governance/.test(answer.text), (answer.text || '').split(NL)[1] ?? answer.text);
   const runA = /推演完成：(.+)/.exec(answer.text)?.[1]?.trim();
 
+  const autoAnswer = await commands.get('sim').handler({ agent: null, rawInput: '室友 AA 水电费怎么分 seed 5' });
+  check('一句话落到自动骨架', /auto:aa-cost/.test(autoAnswer.text), (autoAnswer.text || '').split(NL)[1] ?? autoAnswer.text);
+
   const toolAnswer = await tools.get('gamesim_run').execute({ text: '供应商议价 seed 4' }, { agent: null });
   check('gamesim_run 工具入口跑通', /procurement/.test(toolAnswer.text), toolAnswer.text.split(NL)[1]);
   const runB = /推演完成：(.+)/.exec(toolAnswer.text)?.[1]?.trim();

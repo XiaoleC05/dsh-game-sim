@@ -77,7 +77,8 @@ try {
   check('静态路径穿越被挡', escape.status === 404, 'HTTP ' + escape.status);
 
   const scenarios = await (await fetch(base + 'api/scenarios')).json();
-  check('场景接口列出五个场景', scenarios.ok && scenarios.ids.length === 5, scenarios.ids.join('/'));
+  check('场景接口列出五个经典场景', scenarios.ok && scenarios.ids.length === 5, scenarios.ids.join('/'));
+  check('场景接口给出通用骨架清单', Array.isArray(scenarios.auto) && scenarios.auto.length >= 6 && scenarios.auto.every((item) => String(item.id).startsWith('auto:')), String(scenarios.auto?.length));
 
   const bogus = await fetch(base + 'api/runs', {
     method: 'POST',
@@ -85,6 +86,14 @@ try {
     body: JSON.stringify({ scenarioId: 'nope' }),
   });
   check('未知场景被拒', bogus.status === 400, 'HTTP ' + bogus.status);
+
+  const auto = await (await fetch(base + 'api/runs', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ text: '室友 AA 水电费怎么分', seed: 3, rounds: 4 }),
+  })).json();
+  const autoDetail = await waitDone(base, auto.runId);
+  check('只给一句话也能开一局（自动判定骨架）', autoDetail.status === 'done' && autoDetail.meta.scenarioId === 'auto:aa-cost', autoDetail.meta?.scenarioId);
 
   const plain = await (await fetch(base + 'api/runs', {
     method: 'POST',

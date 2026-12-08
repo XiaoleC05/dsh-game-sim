@@ -32,6 +32,26 @@ finalizeRound(scenario, state, roundStrategies, options?) -> { payoffs, utilitie
 
 终止判定优先级：`epsilon`（ε-纳什）> `stable`（稳定窗口）> `cycle`（环，只与非相邻轮次比对）> `maxRounds`（硬上限）。
 
+## 通用层：一句话 → 骨架 → 三个收益内核
+
+骨架是数据（`src/kernel/scenarios/games.js`），匹配是纯函数（`authored.js`）。命中不了任何关键词时落 `auto:align`，并在槽位里标 `unmatched: true`。
+
+```
+split-cost   参与人数 m = #{s ≠ dodge}；有人参与才产出 V=100
+             牵头/分摊：V/m − 100·cost_i·(totalCost/m) + [lead]·leadCredit
+             装死：    freeRideShare·V/m − 100·shame_i·[m>0]
+
+race         early 人数 k；prize_i = 100·prize_i
+             early： prize − 100·cost_i − congestion·(k−1) − 100·risk_i·(k−1)
+             ontime：prize·ontimeShare；late：prize·lateShare
+
+coordination 多数派 majority（平票视为未形成）
+             同派：100·fit_i + matchBonus；异派：100·fit_i·mismatchShare − 100·rework
+             观望：100·fit_i·waitShare
+```
+
+runId 里场景 id 会被 slug 成 `[A-Za-z0-9._-]`（`auto:aa-cost` → `auto-aa-cost`），因为产物目录做了字符白名单校验。
+
 ## 五场景数学
 
 **架构选型**

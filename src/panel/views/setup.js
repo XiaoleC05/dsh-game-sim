@@ -1,5 +1,6 @@
 import { el } from '../dom.js';
 
+/** 经典模板名；自动骨架的名字由服务端 /api/scenarios 给。 */
 export const SCENARIO_LABELS = {
   architecture: '架构选型',
   procurement: '采购议价',
@@ -8,9 +9,23 @@ export const SCENARIO_LABELS = {
   devteam: '交付与技术债',
 };
 
-/** 开局表单：场景、种子、轮次上限。所有参数都显式可见，不做隐藏默认。 */
-export function renderSetup({ onStart, busy = false, llm = null, scenarios = ['architecture', 'procurement', 'governance', 'everyday', 'devteam'] }) {
-  const scenario = el('select', { id: 'f-scenario' }, scenarios.map((id) => el('option', { value: id }, SCENARIO_LABELS[id] ?? id)));
+const FALLBACK = Object.entries(SCENARIO_LABELS).map(([id, name]) => ({ id, name }));
+
+/** 开局表单：一句话自由描述，或直接挑一个模板。 */
+export function renderSetup({ onStart, busy = false, llm = null, scenarios = FALLBACK, text = '' }) {
+  const options = scenarios.length > 0 ? scenarios : FALLBACK;
+  const scenario = el(
+    'select',
+    { id: 'f-scenario' },
+    el('option', { value: '' }, '— 由描述自动判定 —'),
+    options.map((item) => el('option', { value: item.id }, item.name + '（' + item.id + '）')),
+  );
+  const describe = el('textarea', {
+    id: 'f-text',
+    rows: '3',
+    placeholder: '例：室友总不打扫公共区域，谁该妥协？ 或：这个版本抢首发还是押后？',
+  });
+  if (text) describe.value = text;
   const channel = el(
     'select',
     { id: 'f-channel' },
@@ -28,35 +43,30 @@ export function renderSetup({ onStart, busy = false, llm = null, scenarios = ['a
       id: 'f-start',
       type: 'button',
       disabled: busy ? 'disabled' : null,
-      onclick: () => onStart({ scenarioId: scenario.value, channel: channel.value, seed: Number(seed.value) || 1, rounds: Number(rounds.value) || 12 }),
+      onclick: () =>
+        onStart({
+          scenarioId: scenario.value || '',
+          text: describe.value.trim(),
+          channel: channel.value,
+          seed: Number(seed.value) || 1,
+          rounds: Number(rounds.value) || 12,
+        }),
     },
     busy ? '运行中…' : '开始推演',
   );
   return el(
     'div',
     {},
-    el('label', { for: 'f-scenario' }, '场景'),
+    el('label', { for: 'f-text' }, '用一句话描述'),
+    describe,
+    el('div', { class: 'muted', style: 'font-size:11px;margin:4px 0 8px' }, '日常生活或软件工程里的多人分歧都可以；留空就靠下面的模板。'),
+    el('label', { for: 'f-scenario' }, '模板（可选）'),
     scenario,
     el('label', { for: 'f-channel' }, '通道'),
     channel,
     el('div', { class: 'muted', style: 'font-size:11px;margin-top:4px' }, llmHint),
     el('div', { class: 'row' }, el('div', {}, el('label', { for: 'f-seed' }, '种子'), seed), el('div', {}, el('label', { for: 'f-rounds' }, '轮次上限'), rounds)),
-    el(
-      'div',
-      { style: 'margin-top:10px' },
-      button,
-      el(
-        'button',
-        {
-          type: 'button',
-          id: 'f-demo',
-          style: 'margin-left:8px',
-          title: '以 subsidy=0 开局，第 1 轮结束注入 0.6，第 2 轮起策略跃迁',
-          onclick: () => onStart({ scenarioId: 'governance', seed: Number(seed.value) || 1, rounds: Number(rounds.value) || 12, demoInjection: 'g06' }),
-        },
-        '演示：g=0.6 注入',
-      ),
-    ),
-    el('div', { class: 'muted', style: 'margin-top:6px;font-size:11px' }, '演示档用于看干预是否真的改变出招'),
+    el('div', { style: 'margin-top:10px' }, button),
+    el('div', { class: 'muted', style: 'margin-top:6px;font-size:11px' }, '同输入同种子逐字节可复现；模型通道不可用时自动回退 solver。'),
   );
 }

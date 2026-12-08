@@ -1,14 +1,37 @@
 import { el, mount } from './dom.js';
 import { createStore, clampCursor, stepCursor, frameAt, summarizeRun } from './store.js';
 import * as api from './api.js';
-import { renderSetup } from './views/setup.js';
+import { renderSetup, SCENARIO_LABELS } from './views/setup.js';
 import { renderHistory } from './views/history.js';
 import { renderBadges, renderLive, renderFrame } from './views/live.js';
 import { renderReplayControls, renderInterventions } from './views/replay.js';
 import { renderConvergence } from './charts/convergence.js';
 import { renderPayoffBars } from './charts/payoffBars.js';
 
-const state = createStore({ runs: [], detail: null, summary: null, cursor: null, busy: false, streaming: false, llm: null });
+const state = createStore({
+  runs: [],
+  detail: null,
+  summary: null,
+  cursor: null,
+  busy: false,
+  streaming: false,
+  llm: null,
+  scenarios: [],
+  text: '',
+});
+
+/** 经典模板名 + 服务端给的自动骨架，合成下拉项。 */
+async function refreshScenarios() {
+  try {
+    const payload = await api.listScenarios();
+    const classic = (payload.ids ?? []).map((id) => ({ id, name: SCENARIO_LABELS[id] ?? id }));
+    const auto = (payload.auto ?? []).map((item) => ({ id: item.id, name: '自动 · ' + item.name }));
+    state.set({ scenarios: [...auto, ...classic] });
+  } catch {
+    state.set({ scenarios: [] });
+  }
+  renderSetupArea();
+}
 let source = null;
 const $ = (id) => document.getElementById(id);
 
@@ -172,7 +195,16 @@ async function start(body) {
 }
 
 function renderSetupArea() {
-  mount($('setup'), renderSetup({ onStart: start, busy: state.get().busy, llm: state.get().llm }));
+  mount(
+    $('setup'),
+    renderSetup({
+      onStart: start,
+      busy: state.get().busy,
+      llm: state.get().llm,
+      scenarios: state.get().scenarios,
+      text: state.get().text,
+    }),
+  );
 }
 
 document.addEventListener('keydown', (event) => {
@@ -183,6 +215,7 @@ document.addEventListener('keydown', (event) => {
 
 renderSetupArea();
 renderData();
+refreshScenarios().catch(() => {});
 api
   .health()
   .then((payload) => {

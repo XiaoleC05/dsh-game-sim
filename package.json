@@ -1,6 +1,6 @@
 {
   "name": "@local/dsh-game-sim",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "private": true,
   "type": "module",
   "description": "多角色博弈推演：轮流最优响应 + 可插拔 LLM 通道，一句话开一局，离线可用。",

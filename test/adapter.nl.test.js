@@ -2,11 +2,14 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { parseSlots, scoreScenarios, describeSlots } from '../src/adapter/nl.js';
 
-test('三个场景都能从一句话里认出来', () => {
+test('经典场景与通用骨架都能从一句话里认出来', () => {
   assert.equal(parseSlots('帮我推演微服务和单体的架构选型').scenarioId, 'architecture');
   assert.equal(parseSlots('供应商议价：三家报价怎么谈').scenarioId, 'procurement');
   assert.equal(parseSlots('小区公共品治理，要不要发补贴').scenarioId, 'governance');
-  assert.equal(parseSlots('随便看看').scenarioId, 'architecture');
+  // 什么都不像时落到通用对齐骨架，而不是某条业务线。
+  const fallback = parseSlots('随便看看');
+  assert.equal(fallback.scenarioId, 'auto:align');
+  assert.equal(fallback.unmatched, true);
 });
 
 test('关键词命中多的场景胜出，平手标 ambiguous', () => {

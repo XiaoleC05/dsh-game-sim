@@ -3,19 +3,21 @@
 [![CI](https://github.com/XiaoleC05/dsh-game-sim/actions/workflows/ci.yml/badge.svg)](https://github.com/XiaoleC05/dsh-game-sim/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-在 DSH 工作区里跑一场多方博弈推演：每一轮谁选了什么、拿了多少分，结束后有报告、CSV 与全量轨迹。**没有 API Key 也能跑完**。
+一句话描述日常生活或软件工程里的多方分歧，就得到一场博弈推演：每轮谁选了什么、拿了多少分，结束后有报告、CSV 与全量轨迹。**没有 API Key 也能跑完**。
 
 ## 现在能用（M5：内核 + 引擎 + 离线 CLI + 本地面板 + 模型通道 + DSH 宿主接入）
 
 ```bash
 node --version                          # 需要 Node ≥ 22
-node --test "test/**/*.test.js"         # 160 个单元/集成测试
-node scripts/acceptance/converge.mjs    # 3 场景 × 20 组 = 60 局收敛验收
-node scripts/acceptance/artifacts.mjs   # 产物、锚点、崩溃恢复、确定性（25 项）
-node scripts/acceptance/panel.mjs       # 面板 HTTP/SSE 与 g=0.6 跃迁（14 项）
+node --test "test/**/*.test.js"         # 167 个单元/集成测试
+node scripts/acceptance/converge.mjs    # 12 骨架 × 20 组 = 240 局收敛验收
+node scripts/acceptance/artifacts.mjs   # 产物、锚点、崩溃恢复、确定性（49 项）
+node scripts/acceptance/panel.mjs       # 面板 HTTP/SSE、自由描述开局与 g=0.6 跃迁（16 项）
 node scripts/acceptance/llm-latency.mjs # 模型通道延迟/降级/熔断/混排（11 项，本机 SSE 桩，无需 Key）
-node scripts/acceptance/host.mjs        # 同源面板 + 双入口 + SSE/游标 + 卸载（14 项）
+node scripts/acceptance/host.mjs        # 同源面板 + 双入口 + 自动骨架 + SSE/游标 + 卸载（15 项）
 node scripts/acceptance/live.mjs http://127.0.0.1:<端口>   # 打一台真机在跑的 DSH（10 项）
+node bin/gamesim.js run --text "室友 AA 水电费怎么分" --seed 42   # 一句话自动判定骨架
+node bin/gamesim.js run --scenario auto:release --seed 42
 node bin/gamesim.js run --scenario arch --seed 42
 node bin/gamesim.js run --scenario gov --channel mixed   # 没有 Key 会自动回退 solver
 node bin/gamesim.js panel               # 起本地面板
@@ -24,18 +26,18 @@ node bin/gamesim.js panel               # 起本地面板
 实测输出（Node v22.19.0）：
 
 ```
-# tests 160
-# pass 160
+# tests 167
+# pass 167
 # fail 0
 ```
 
 ```
 验收判据：收敛率 100.0%，纳什达成率 100.0%，硬上限命中 0 次
-合计 25/25 通过
+合计 49/49 通过
 ```
 
 ```
-面板验收：14 项，通过 14 项
+面板验收：16 项，通过 16 项
   ok  g=0.6 抬高贡献（相对注入前）：0 → 400
 ```
 
@@ -140,9 +142,30 @@ PASS 卸载后路由消失 — status=404
 合计 14/14 通过
 ```
 
-## 五个内置场景
+## 两种用法
 
-| 场景 | 帮你决定什么 | 策略空间 |
+**一、一句话自由描述**（主路径）：`parseSlots` 先按关键词把描述落到某个骨架，命中不了就落到通用对齐骨架。
+
+```bash
+node bin/gamesim.js run --text "联调环境谁先起"
+node bin/gamesim.js run --text "这个版本抢首发还是押后"
+```
+
+| 域 | 骨架 | 策略 | 争什么 |
+|---|---|---|---|
+| 日常生活 | `auto:aa-cost` 费用分摊 | 牵头 / 跟着分摊 / 装死 | 谁出钱，还是散伙 |
+| 日常生活 | `auto:queue` 排队与占位 | 提前占 / 按点去 / 晚点去 | 位置与挤在一起的代价 |
+| 日常生活 | `auto:weekend` 周末安排 | 主张宅 / 主张出门 / 等大家定 | 能不能落到同一个安排 |
+| 软件工程 | `auto:review` 评审对齐 | 直接过 / 提意见 / 拦下 | 改动合不合得进去 |
+| 软件工程 | `auto:release` 发布窗口 | 抢首发 / 按计划 / 押后发 | 谁先发，回滚谁扛 |
+| 软件工程 | `auto:integration` 联调分摊 | 先起环境 / 一起接 / 等现成的 | 谁先动，最后谁兜底 |
+| 通用 | `auto:align` 方案分歧 | 方案 A / 方案 B / 等大家定 | 两边能不能达成一致 |
+
+三个收益内核（`split-cost` / `race` / `coordination`）支撑以上骨架，数学见 [docs/DESIGN.md](docs/DESIGN.md)。
+
+**二、精算模板**：需要固定口径与可对账数字时用这几个。
+
+| 模板 | 帮你决定什么 | 策略空间 |
 |---|---|---|
 | 架构选型 | 团队最终停在哪种架构组合，分裂要付多少协调成本 | 单体 / 模块化单体 / 微服务 |
 | 采购议价 | 合同停在哪个报价档与交期档，分歧有多大 | 报价 3 档 × 交期 3 档 |
@@ -177,13 +200,13 @@ client.js          浏览器壳：侧边栏页签 + 动态取面板地址（约 
 cordis.patch.yml   bundle patch：插入 id=gamesim 的一行
 locale/            中英标题与描述；icon.svg 插件图标
 src/kernel/        纯函数内核，零 I/O、零 SDK
-  scenarios/       五个场景：能力矩阵 / 合同合成 / 门槛公共品 / 出工-公共品 / 债务最弱环
+  scenarios/       通用骨架（games/authored）+ 五个精算模板
 src/engine/        编排：事件流、轮次推进、报告、回放、干预控制器
 src/adapter/       宿主侧：HostPort、产物存储、面板服务、nl（槽位解析）、dshLlm、dshHost
 src/panel/         原生 DOM 面板：app / store / dom / api / views / charts
 bin/gamesim.js     离线 CLI：run / list / show / replay / panel
 scripts/acceptance/收敛、产物、面板、模型通道、宿主接入、独立读取器
-test/              160 个测试
+test/              167 个测试
 ```
 
 分层方向单向：`kernel ← engine ← adapter ← bin`；`src/panel/` 只经 HTTP 与 adapter 通信，不 import 任何一层。两条都由 `test/repo.deps.guard.test.js` 静态扫描守住。

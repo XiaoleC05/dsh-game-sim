@@ -15,9 +15,9 @@ const dir = await mkdtemp(join(tmpdir(), 'gamesim-artifacts-'));
 const host = createHostPort({ workspace: dir, log: () => {} });
 const engine = createEngine(host);
 
-for (const id of ['architecture', 'procurement', 'governance', 'everyday', 'devteam']) {
+for (const id of ['architecture', 'procurement', 'governance', 'everyday', 'devteam', 'auto:aa-cost']) {
   const scenario = createScenario(id, {}, 42);
-  const runId = 'acc-' + id;
+  const runId = 'acc-' + id.replace(/[^A-Za-z0-9._-]+/g, '-');
   const summary = await engine.run(scenario, { seed: 42, runId });
   const runDir = host.artifacts.dirFor(runId);
   const files = ['trace.json', 'trace.jsonl', 'report.md', 'summary.csv'];

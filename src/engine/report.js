@@ -3,6 +3,7 @@ import { contractSnapshot } from '../kernel/scenarios/procurement.js';
 import { governanceSnapshot } from '../kernel/scenarios/governance.js';
 import { everydaySnapshot } from '../kernel/scenarios/everyday.js';
 import { devteamSnapshot } from '../kernel/scenarios/devteam.js';
+import { gameSnapshot } from '../kernel/scenarios/games.js';
 
 const FENCE = String.fromCharCode(96, 96, 96);
 const NL = String.fromCharCode(10);
@@ -122,6 +123,22 @@ function devteamDetail(scenario, strategies) {
   return rows.join(NL);
 }
 
+/** 通用骨架：域、内核、聚合指标与出招表。 */
+function gameDetail(scenario, strategies) {
+  const snapshot = gameSnapshot(scenario, strategies);
+  const rows = [
+    '| 指标 | 值 |',
+    '|---|---|',
+    '| 领域 | ' + snapshot.domainLabel + '（' + snapshot.domain + '） |',
+    '| 内核 | ' + snapshot.kindLabel + '（' + snapshot.kind + '） |',
+    '| 出招分布 | ' + Object.entries(snapshot.counts).map(([k, v]) => k + '×' + v).join('，') + ' |',
+  ];
+  for (const [key, value] of Object.entries(snapshot.summary)) rows.push('| ' + key + ' | ' + value + ' |');
+  rows.push('', '| 角色 | 出招 | 含义 |', '|---|---|---|');
+  for (const row of snapshot.rows) rows.push('| ' + row.role + '（' + row.id + '） | ' + row.strategy + ' | ' + row.label + ' |');
+  return rows.join(NL);
+}
+
 /** 生成 report.md。纯字符串拼装，不读文件，便于单测。 */
 export function buildReport({ scenario, trace }) {
   const { meta, result } = trace;
@@ -185,6 +202,9 @@ export function buildReport({ scenario, trace }) {
     'threshold-public-good': governanceDetail,
     'effort-public-good': everydayDetail,
     'debt-weakest-link': devteamDetail,
+    'split-cost': gameDetail,
+    race: gameDetail,
+    coordination: gameDetail,
   }[scenario.payoff.type];
   if (!detail) throw new Error('报告缺少该场景的明细渲染：' + String(scenario.payoff.type));
   out.push(detail(scenario, final.strategies));

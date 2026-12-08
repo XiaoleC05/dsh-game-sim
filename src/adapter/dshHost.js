@@ -6,7 +6,7 @@ import { createEngine } from '../engine/index.js';
 import { createLlmChannel } from './llm.js';
 import { createDshLlm } from './dshLlm.js';
 import { createPanelServer, createPanelHandler } from './panelServer.js';
-import { createScenario, SCENARIO_IDS } from '../kernel/index.js';
+import { createScenario, SCENARIO_IDS, isKnownScenarioId, AUTO_OPTIONS } from '../kernel/index.js';
 
 export const PLUGIN_NAME = 'gamesim';
 export const VERSION = '0.5.0';
@@ -95,15 +95,15 @@ export function createHostPlugin(ctx, config = {}) {
   async function runOnce({ agent, text, overrides = {}, onProgress }) {
     const slots = parseSlots(text, { maxRounds: config.maxRounds });
     const scenarioId = overrides.scenarioId ?? slots.scenarioId;
-    if (!SCENARIO_IDS.includes(scenarioId)) throw new Error('未知场景：' + scenarioId);
+    if (!isKnownScenarioId(scenarioId)) throw new Error('未知场景：' + scenarioId);
     const workspace = resolveWorkspace(agent, config);
     const entry = engineFor(workspace);
     const seed = overrides.seed ?? slots.seed ?? 1;
     const wanted = overrides.channel ?? slots.channel ?? config.channel ?? 'solver';
     const usable = entry.llm.route.engine === 'llm';
     const channel = wanted === 'solver' || !usable ? 'solver' : wanted;
-    onProgress?.('场景 ' + scenarioId + ' · ' + describeSlots(slots));
     const scenario = createScenario(scenarioId, {}, seed);
+    onProgress?.('场景 ' + scenario.name + '（' + scenarioId + '） · ' + describeSlots(slots));
     const result = await entry.engine.run(scenario, {
       seed,
       channel,
@@ -254,7 +254,14 @@ export function createHostPlugin(ctx, config = {}) {
           additionalProperties: false,
           properties: {
             text: { type: 'string', description: '一句话描述：场景（架构选型/采购议价/公共品治理）+ 可选 seed 与轮次' },
-            scenarioId: { type: 'string', enum: SCENARIO_IDS, description: '显式指定场景，覆盖文本推断' },
+            scenarioId: {
+          type: 'string',
+          description:
+            '显式指定场景，覆盖文本推断。内置：' +
+            SCENARIO_IDS.join('/') +
+            '；通用骨架：' +
+            AUTO_OPTIONS.map((item) => item.id).join('/'),
+        },
             seed: { type: 'integer', minimum: 1, description: '随机种子' },
             rounds: { type: 'integer', minimum: 3, maximum: 24, description: '最大轮次' },
             channel: { type: 'string', enum: ['solver', 'llm', 'mixed'], description: '求解器 / 模型 / 混排' },
