@@ -161,7 +161,7 @@ test('面板以 /gamesim 前缀挂到 webServer：页面、接口、地址路由
     routes.get(PANEL_ROUTE)({}, { writeHead() {}, end(json) { resolve(JSON.parse(json)); } });
   });
   assert.equal(url.sameOrigin, true);
-  assert.equal(url.url, MOUNT_PATH + '/panel');
+  assert.equal(url.url, MOUNT_PATH + '/panel/');
   assert.equal(url.standalone, null);
   assert.equal(url.version, '0.5.0');
 

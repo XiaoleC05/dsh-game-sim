@@ -63,9 +63,10 @@ test('面板模块的相对导入都能解析到真实导出', async () => {
 
 test('index.html 挂载的脚本路径存在', async () => {
   const html = await readFile(join(BASE, 'index.html'), 'utf8');
-  const match = html.match(/<script[^>]+src="(?:\/assets\/|\.\/)([^"]+)"/);
-  assert.ok(match, 'index.html 没有引用面板脚本');
-  const relative = match[1];
+  // 同源挂载路径没有结尾斜杠，入口必须是自算基址的动态 import。
+  assert.match(html, /new URL\('app\.js', base\)/, 'index.html 必须自算基址再 import 入口');
+  assert.doesNotMatch(html, /src="\.\/app\.js"/, '相对 src 在 /gamesim/panel 下会解析错');
+  const relative = 'app.js';
   const text = await readFile(join(BASE, relative), 'utf8');
   assert.match(text, /renderSetup/);
 });

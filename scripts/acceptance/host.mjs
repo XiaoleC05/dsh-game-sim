@@ -98,9 +98,9 @@ try {
     'mounted=' + plugin.mounted + ' panelUrl=' + String(plugin.panelUrl));
 
   const address = await fetch(hostUrl + PANEL_ROUTE).then((r) => r.json());
-  check('地址路由返回同源路径', address.sameOrigin === true && address.url === MOUNT_PATH + '/panel', JSON.stringify(address));
+  check('地址路由返回同源路径', address.sameOrigin === true && address.url === MOUNT_PATH + '/panel/', JSON.stringify(address));
 
-  const page = await fetch(hostUrl + MOUNT_PATH + '/panel');
+  const page = await fetch(hostUrl + MOUNT_PATH + '/panel/');
   const html = await page.text();
   check('同源面板页面 200 且有入口脚本', page.status === 200 && /博弈推演 · 面板/.test(html) && /src="\.\/app\.js"/.test(html));
 

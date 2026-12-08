@@ -91,6 +91,11 @@
   </section>
 </main>
 <div class="toast" id="toast"></div>
-<script type="module" src="./app.js"></script>
+<script type="module">
+  // 面板可能挂在 /gamesim/panel（无结尾斜杠），此时 './app.js' 会被解析成 /gamesim/app.js。
+  // 先补斜杠再解析，独立运行（/）与同源挂载都对。
+  const base = location.pathname.endsWith('/') ? location.href : location.href + '/';
+  import(new URL('app.js', base).href);
+</script>
 </body>
 </html>

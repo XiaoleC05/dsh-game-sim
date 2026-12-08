@@ -350,7 +350,7 @@ export function createHostPlugin(ctx, config = {}) {
         path: PANEL_ROUTE,
         handler: (req, res) => {
           const body = JSON.stringify({
-            url: MOUNT_PATH + '/panel',
+            url: MOUNT_PATH + '/panel/',
             sameOrigin: true,
             standalone: panelUrl,
             version: VERSION,

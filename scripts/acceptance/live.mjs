@@ -14,7 +14,7 @@ const get = async (path, timeoutMs = 5000) => {
 
 try {
   const address = JSON.parse((await get('/gamesim/panel-url')).text);
-  check('地址路由是同源新契约', address.sameOrigin === true && address.url === '/gamesim/panel', JSON.stringify(address));
+  check('地址路由是同源新契约', address.sameOrigin === true && address.url === '/gamesim/panel/', JSON.stringify(address));
 } catch (error) {
   bad('地址路由可达', String(error && error.message ? error.message : error));
 }
