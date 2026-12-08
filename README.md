@@ -9,7 +9,7 @@
 
 ```bash
 node --version                          # 需要 Node ≥ 22
-node --test "test/**/*.test.js"         # 150 个单元/集成测试
+node --test "test/**/*.test.js"         # 160 个单元/集成测试
 node scripts/acceptance/converge.mjs    # 3 场景 × 20 组 = 60 局收敛验收
 node scripts/acceptance/artifacts.mjs   # 产物、锚点、崩溃恢复、确定性（25 项）
 node scripts/acceptance/panel.mjs       # 面板 HTTP/SSE 与 g=0.6 跃迁（14 项）
@@ -24,8 +24,8 @@ node bin/gamesim.js panel               # 起本地面板
 实测输出（Node v22.19.0）：
 
 ```
-# tests 150
-# pass 150
+# tests 160
+# pass 160
 # fail 0
 ```
 
@@ -140,13 +140,15 @@ PASS 卸载后路由消失 — status=404
 合计 14/14 通过
 ```
 
-## 三个内置场景
+## 五个内置场景
 
 | 场景 | 帮你决定什么 | 策略空间 |
 |---|---|---|
 | 架构选型 | 团队最终停在哪种架构组合，分裂要付多少协调成本 | 单体 / 模块化单体 / 微服务 |
 | 采购议价 | 合同停在哪个报价档与交期档，分歧有多大 | 报价 3 档 × 交期 3 档 |
 | 公共品治理 | 代表会不会凑出公共品，一次配套补贴能否扳动均衡 | 贡献 0 / 25 / 50 / 100 |
+| 合租共处（日常生活） | 公共区域会维持到什么程度，谁长期多干、谁长期搭便车 | 主动承担 / 分摊 / 能躲就躲 |
+| 交付与技术债（软件工程） | 这轮迭代谁赶工、谁还债，债务最后压到谁头上 | 还技术债 / 按序交付 / 硬编码赶工 |
 
 ## 产物
 
@@ -175,13 +177,13 @@ client.js          浏览器壳：侧边栏页签 + 动态取面板地址（约 
 cordis.patch.yml   bundle patch：插入 id=gamesim 的一行
 locale/            中英标题与描述；icon.svg 插件图标
 src/kernel/        纯函数内核，零 I/O、零 SDK
-  scenarios/       三个场景：能力矩阵 / 合同合成 / 门槛公共品
+  scenarios/       五个场景：能力矩阵 / 合同合成 / 门槛公共品 / 出工-公共品 / 债务最弱环
 src/engine/        编排：事件流、轮次推进、报告、回放、干预控制器
 src/adapter/       宿主侧：HostPort、产物存储、面板服务、nl（槽位解析）、dshLlm、dshHost
 src/panel/         原生 DOM 面板：app / store / dom / api / views / charts
 bin/gamesim.js     离线 CLI：run / list / show / replay / panel
 scripts/acceptance/收敛、产物、面板、模型通道、宿主接入、独立读取器
-test/              150 个测试
+test/              160 个测试
 ```
 
 分层方向单向：`kernel ← engine ← adapter ← bin`；`src/panel/` 只经 HTTP 与 adapter 通信，不 import 任何一层。两条都由 `test/repo.deps.guard.test.js` 静态扫描守住。

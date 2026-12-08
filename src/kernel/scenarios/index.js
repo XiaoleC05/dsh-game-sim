@@ -1,11 +1,15 @@
 import { createArchitecture } from './architecture.js';
 import { createProcurement } from './procurement.js';
 import { createGovernance } from './governance.js';
+import { createEveryday } from './everyday.js';
+import { createDevteam } from './devteam.js';
 
 export const SCENARIO_FACTORIES = {
   architecture: createArchitecture,
   procurement: createProcurement,
   governance: createGovernance,
+  everyday: createEveryday,
+  devteam: createDevteam,
 };
 
 export const SCENARIO_IDS = Object.keys(SCENARIO_FACTORIES);

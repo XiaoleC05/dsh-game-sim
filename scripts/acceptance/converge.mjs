@@ -2,7 +2,7 @@ import { createScenario, solve, settle, bestResponse, validateScenario } from '.
 import { makeRng } from '../../src/kernel/rng.js';
 
 const COMBOS = 20;
-const SCENARIOS = ['architecture', 'procurement', 'governance'];
+const SCENARIOS = ['architecture', 'procurement', 'governance', 'everyday', 'devteam'];
 
 function isPureNE(scenario, profile) {
   const { utilities } = settle(scenario, profile);
@@ -25,6 +25,22 @@ function randomParams(id, rng) {
   }
   if (id === 'procurement') {
     return { deadline: Number(rng().toFixed(3)), extraSuppliers: Math.floor(rng() * 2) };
+  }
+  if (id === 'everyday') {
+    return {
+      roommates: 3 + Math.floor(rng() * 3),
+      mess: Number(rng().toFixed(3)),
+      fairnessWeight: Number(rng().toFixed(3)),
+      privateWeight: Number(rng().toFixed(3)),
+    };
+  }
+  if (id === 'devteam') {
+    return {
+      teamSize: 3 + Math.floor(rng() * 3),
+      debt: Number(rng().toFixed(3)),
+      deadline: Number(rng().toFixed(3)),
+      reviewStrict: Number(rng().toFixed(3)),
+    };
   }
   return {
     agents: 4 + Math.floor(rng() * 3),

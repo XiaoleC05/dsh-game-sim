@@ -14,6 +14,14 @@ const SCENARIOS = [
     id: 'governance',
     keywords: ['治理', '公共品', '公共物品', '补贴', '搭便车', '贡献', 'community', 'governance', 'public good', 'subsidy', 'free ride'],
   },
+  {
+    id: 'everyday',
+    keywords: ['合租', '室友', '家务', '打扫', '倒垃圾', '做饭', '洗碗', '公共区域', '邻里', '同居', 'everyday', 'roommate', 'chores', 'household', 'flatmate'],
+  },
+  {
+    id: 'devteam',
+    keywords: ['技术债', '还债', '交付', '上线', '发版', '赶工', '联调', '代码评审', '排期', '迭代', 'devteam', 'tech debt', 'deadline', 'release', 'refactor'],
+  },
 ];
 
 export const SCENARIO_IDS = SCENARIOS.map((item) => item.id);

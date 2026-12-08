@@ -1,4 +1,4 @@
-// M2 产物验收：跑通三场景，检查文件、锚点、CSV、崩溃恢复与确定性。
+// M2 产物验收：跑通五场景，检查文件、锚点、CSV、崩溃恢复与确定性。
 import { mkdtemp, readFile, rm, unlink } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -15,7 +15,7 @@ const dir = await mkdtemp(join(tmpdir(), 'gamesim-artifacts-'));
 const host = createHostPort({ workspace: dir, log: () => {} });
 const engine = createEngine(host);
 
-for (const id of ['architecture', 'procurement', 'governance']) {
+for (const id of ['architecture', 'procurement', 'governance', 'everyday', 'devteam']) {
   const scenario = createScenario(id, {}, 42);
   const runId = 'acc-' + id;
   const summary = await engine.run(scenario, { seed: 42, runId });

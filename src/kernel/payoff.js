@@ -1,8 +1,10 @@
 import { settleArchitecture } from './scenarios/architecture.js';
 import { settleProcurement } from './scenarios/procurement.js';
 import { settleGovernance } from './scenarios/governance.js';
+import { settleEveryday } from './scenarios/everyday.js';
+import { settleDevteam } from './scenarios/devteam.js';
 
-export const PAYOFF_TYPES = ['capability-weights', 'compromise', 'threshold-public-good'];
+export const PAYOFF_TYPES = ['capability-weights', 'compromise', 'threshold-public-good', 'effort-public-good', 'debt-weakest-link'];
 
 /** 按场景类型分发到各自的原始收益函数。 */
 export function rawPayoffs(scenario, profile) {
@@ -13,6 +15,10 @@ export function rawPayoffs(scenario, profile) {
       return settleProcurement(scenario, profile);
     case 'threshold-public-good':
       return settleGovernance(scenario, profile);
+    case 'effort-public-good':
+      return settleEveryday(scenario, profile);
+    case 'debt-weakest-link':
+      return settleDevteam(scenario, profile);
     default:
       throw new Error('未知的 payoff 类型：' + String(scenario.payoff?.type));
   }

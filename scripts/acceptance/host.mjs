@@ -102,7 +102,11 @@ try {
 
   const page = await fetch(hostUrl + MOUNT_PATH + '/panel/');
   const html = await page.text();
-  check('同源面板页面 200 且有入口脚本', page.status === 200 && /博弈推演 · 面板/.test(html) && /src="\.\/app\.js"/.test(html));
+  // 同源挂载没有结尾斜杠，入口必须自算基址；相对 src 在这里会 404。
+  check(
+    '同源面板页面 200 且有入口脚本',
+    page.status === 200 && /博弈推演 · 面板/.test(html) && /new URL\('app\.js', base\)/.test(html) && !/src="\.\/app\.js"/.test(html),
+  );
 
   const script = await fetch(hostUrl + MOUNT_PATH + '/panel/app.js');
   check('面板脚本按前缀可达', script.status === 200 && /renderSetup/.test(await script.text()));

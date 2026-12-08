@@ -1,6 +1,8 @@
 import { TERMINATION } from '../shared/constants.js';
 import { contractSnapshot } from '../kernel/scenarios/procurement.js';
 import { governanceSnapshot } from '../kernel/scenarios/governance.js';
+import { everydaySnapshot } from '../kernel/scenarios/everyday.js';
+import { devteamSnapshot } from '../kernel/scenarios/devteam.js';
 
 const FENCE = String.fromCharCode(96, 96, 96);
 const NL = String.fromCharCode(10);
@@ -86,6 +88,40 @@ function governanceDetail(scenario, strategies) {
   ].join(NL);
 }
 
+/** 合租共处：出工分布与环境质量。 */
+function everydayDetail(scenario, strategies) {
+  const snapshot = everydaySnapshot(scenario, strategies);
+  const rows = [
+    '| 指标 | 值 |',
+    '|---|---|',
+    '| 平均出工 | ' + snapshot.mean + '（take=1 / share=0.6 / skip=0.2） |',
+    '| 公共环境质量 | ' + snapshot.environment + '（mess=' + scenario.payoff.data.mess + '） |',
+    '| 出招分布 | ' + Object.entries(snapshot.counts).map(([k, v]) => k + '×' + v).join('，') + ' |',
+    '',
+    '| 角色 | 出招 | 贡献度 |',
+    '|---|---|---|',
+  ];
+  for (const row of snapshot.rows) rows.push('| ' + row.role + '（' + row.id + '） | ' + row.strategy + ' | ' + row.effort + ' |');
+  return rows.join(NL);
+}
+
+/** 交付与技术债：债务水平与出招分布。 */
+function devteamDetail(scenario, strategies) {
+  const snapshot = devteamSnapshot(scenario, strategies);
+  const rows = [
+    '| 指标 | 值 |',
+    '|---|---|',
+    '| 结算后技术债 | ' + snapshot.debt + '（初始 ' + scenario.payoff.data.debt + '） |',
+    '| 交付压力 | deadline=' + snapshot.deadline + ' |',
+    '| 出招分布 | ' + Object.entries(snapshot.counts).map(([k, v]) => k + '×' + v).join('，') + ' |',
+    '',
+    '| 角色 | 出招 |',
+    '|---|---|',
+  ];
+  for (const row of snapshot.rows) rows.push('| ' + row.role + '（' + row.id + '） | ' + row.strategy + ' |');
+  return rows.join(NL);
+}
+
 /** 生成 report.md。纯字符串拼装，不读文件，便于单测。 */
 export function buildReport({ scenario, trace }) {
   const { meta, result } = trace;
@@ -143,9 +179,15 @@ export function buildReport({ scenario, trace }) {
     );
   }
   out.push('', '## 场景明细', '');
-  if (scenario.payoff.type === 'capability-weights') out.push(architectureDetail(scenario, final.strategies));
-  else if (scenario.payoff.type === 'compromise') out.push(procurementDetail(scenario, final.strategies));
-  else out.push(governanceDetail(scenario, final.strategies));
+  const detail = {
+    'capability-weights': architectureDetail,
+    compromise: procurementDetail,
+    'threshold-public-good': governanceDetail,
+    'effort-public-good': everydayDetail,
+    'debt-weakest-link': devteamDetail,
+  }[scenario.payoff.type];
+  if (!detail) throw new Error('报告缺少该场景的明细渲染：' + String(scenario.payoff.type));
+  out.push(detail(scenario, final.strategies));
 
   if (trace.interventions.length > 0) {
     out.push('', '## 干预记录', '');
@@ -226,4 +268,3 @@ export function verifyAnchors(reportText, trace) {
   }
   return { found, failures, ok: found > 0 && failures.length === 0 };
 }
-

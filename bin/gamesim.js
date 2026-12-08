@@ -14,6 +14,10 @@ const ALIASES = {
   proc: 'procurement',
   governance: 'governance',
   gov: 'governance',
+  everyday: 'everyday',
+  ev: 'everyday',
+  devteam: 'devteam',
+  dev: 'devteam',
 };
 
 function usage() {

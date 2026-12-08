@@ -32,7 +32,7 @@ finalizeRound(scenario, state, roundStrategies, options?) -> { payoffs, utilitie
 
 终止判定优先级：`epsilon`（ε-纳什）> `stable`（稳定窗口）> `cycle`（环，只与非相邻轮次比对）> `maxRounds`（硬上限）。
 
-## 三场景数学
+## 五场景数学
 
 **架构选型**
 
@@ -79,6 +79,38 @@ E=100, m=0.60, B=60, ρ=25, θ=ratio·100·N, k_i ∈ [0.9,1.1]（由 seed 派�
 
 1. `step` 拆成 `stepRole`（单角色）与 `finalizeRound`（收口）——轮流调度与 LLM 异步出招都靠它。
 2. 公共品演示档位取 `g=0.6`，破局判据 `m+g > max k_i`（`1.20 > 1.10`）；`g=0.5` 会与 `k_i=1.1` 打平，单测 `kernel.payoff` 里钉住了这条。
+
+### 合租共处（everyday，`effort-public-good`）
+
+ε ∈ {take 1.0, share 0.6, skip 0.2}，均值 ε̄ 决定公共环境。
+
+```
+π_i = 100·mess·ε̄                    公共收益（人人相同）
+    + 100·w_private·(1−tol_i)·mess·ε̄   个人对干净的重视
+    − 100·cost_i·ε_i                   时间成本
+    − 100·w_fair·fair_i·max(0, ε̄−ε_i)   搭便车的愧疚（权重 1.0）
+    − 100·w_fair·fair_i·max(0, ε_i−ε̄)·0.2 被当冤大头的怨气（权重 0.2）
+```
+
+怨气权重必须远低于愧疚：两者对称时「主动承担」在任何参数下都吃亏，单测钉住「大家都躲时爱干净的人仍更愿动手」。
+
+### 交付与技术债（devteam，`debt-weakest-link`）
+
+| 出招 | 交付分 | 债务增量 |
+|---|---|---|
+| refactor | 0.30 | −0.40 |
+| ship | 1.00 | +0.10 |
+| hack | 1.60 | +0.90 |
+
+```
+D = max(0, debt + mean_i Δ(s_i))      全队债务，人人分摊缺陷风险
+π_i = 100·speed_i·delivery(s_i)·(0.6+0.8·deadline)
+    − 100·quality_i·0.6·D
+    + 100·0.25·quality_i·min(1,D)·[s_i=refactor]
+    − 100·reviewStrict·0.35·[s_i=hack]
+```
+
+债务越高，还债的信用收益越大、赶工的边际缺陷越贵，单测钉住「债务 0.9 时还债相对赶工的相对优势高于债务 0.1」。
 3. `firstEquilibriumRound` 记录真实收敛轮次，`rounds.min=3` 只影响何时停止，不篡改收敛速度。
 ## engine 冻结签名（M2 起生效）
 
@@ -243,7 +275,7 @@ POST /api/runs/:id/intervene  { type: pause|resume|setGoal|injectEvent, ... }
 
 ### 槽位解析（离线）
 
-`src/adapter/nl.js` 是纯函数：三组关键词命中数决定场景（并列时 `ambiguous: true`），正则抽 `seed=N`、`N 轮`、通道词（模型/LLM → `llm`，混排/mixed → `mixed`）。轮次按 `maxRounds`（默认 24）截断。CLI、命令、工具三处入口复用同一份解析，不各写一套。
+`src/adapter/nl.js` 是纯函数：五组关键词命中数决定场景（并列时 `ambiguous: true`），正则抽 `seed=N`、`N 轮`、通道词（模型/LLM → `llm`，混排/mixed → `mixed`）。轮次按 `maxRounds`（默认 24）截断。CLI、命令、工具三处入口复用同一份解析，不各写一套。
 
 ### 作业进度环
 

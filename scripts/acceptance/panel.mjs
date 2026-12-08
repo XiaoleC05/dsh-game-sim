@@ -77,7 +77,7 @@ try {
   check('静态路径穿越被挡', escape.status === 404, 'HTTP ' + escape.status);
 
   const scenarios = await (await fetch(base + 'api/scenarios')).json();
-  check('场景接口列出三个场景', scenarios.ok && scenarios.ids.length === 3, scenarios.ids.join('/'));
+  check('场景接口列出五个场景', scenarios.ok && scenarios.ids.length === 5, scenarios.ids.join('/'));
 
   const bogus = await fetch(base + 'api/runs', {
     method: 'POST',

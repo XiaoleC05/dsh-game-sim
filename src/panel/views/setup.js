@@ -4,10 +4,12 @@ export const SCENARIO_LABELS = {
   architecture: '架构选型',
   procurement: '采购议价',
   governance: '公共品治理',
+  everyday: '合租共处',
+  devteam: '交付与技术债',
 };
 
 /** 开局表单：场景、种子、轮次上限。所有参数都显式可见，不做隐藏默认。 */
-export function renderSetup({ onStart, busy = false, llm = null, scenarios = ['architecture', 'procurement', 'governance'] }) {
+export function renderSetup({ onStart, busy = false, llm = null, scenarios = ['architecture', 'procurement', 'governance', 'everyday', 'devteam'] }) {
   const scenario = el('select', { id: 'f-scenario' }, scenarios.map((id) => el('option', { value: id }, SCENARIO_LABELS[id] ?? id)));
   const channel = el(
     'select',
