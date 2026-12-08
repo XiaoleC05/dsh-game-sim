@@ -16,9 +16,11 @@ test('client.js 是纯浏览器壳：零 node:*、零 src/ 依赖、零 @deepsee
 
 test('client.js 挂到右侧栏页签并通过动态地址连面板', async () => {
   const source = await read('client.js');
-  assert.match(source, /sidebar\.right\.pane\.tab/);
-  assert.match(source, /ctx\.slots\.inject/);
-  assert.match(source, /ctx\.slots\.register/);
+  assert.match(source, /sidebar\.panellist/, '图标槽必须是 sidebar.panellist');
+  assert.match(source, /name: 'main'/, '内容槽必须是 main');
+  assert.doesNotMatch(source, /sidebar\.right\.pane\.tab/, '旧槽位不存在，不许回退');
+  assert.match(source, /slots\.inject/);
+  assert.match(source, /slots\.register/);
   assert.match(source, /\/gamesim\/panel-url/);
   assert.match(source, /iframe/);
   assert.ok(source.split(String.fromCharCode(10)).length <= 80, 'client.js 应保持精简');
@@ -32,7 +34,7 @@ test('manifest：exports 有 . / ./client / ./kernel，dsh 段声明 patch 与 w
   assert.equal(pkg.exports['./kernel'], './src/kernel/index.js');
   assert.equal(pkg.dsh.bundle.patch, './cordis.patch.yml');
   assert.equal(pkg.dsh.client.platform, 'web');
-  assert.ok(Array.isArray(pkg.dsh.client.inject) && pkg.dsh.client.inject.length > 0);
+  assert.deepEqual(pkg.dsh.client.inject, ['@deepseek-ai/dsh-client-ui-sidebar', '@deepseek-ai/dsh-client-ui-layout']);
   for (const required of ['index.js', 'client.js', 'cordis.patch.yml', 'src', 'locale/*.json', 'icon.svg']) {
     assert.ok(pkg.files.includes(required), 'files 缺少 ' + required);
   }
