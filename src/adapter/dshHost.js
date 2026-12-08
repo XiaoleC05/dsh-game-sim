@@ -385,12 +385,52 @@ export function createHostPlugin(ctx, config = {}) {
    * 挂载面板。宿主服务是异步激活的：刚 apply 时 ctx.get('webServer') 往往还没有，
    * 所以这里不抢跑独立端口，而是等一个宽限期；期内挂上同源路由就不再监听了。
    */
+  /** 只读诊断：宿主实际组装进浏览器的客户端模块表，用来定位「页签不出现」。 */
+  function registerModulesRoute(webServer) {
+    if (!webServer || typeof webServer.register !== 'function') return;
+    try {
+      const dispose = webServer.register({
+        kind: 'exact',
+        path: MOUNT_PATH + '/api/modules',
+        handler: (req, res) => {
+          const registry = readService(ctx, 'clientModules');
+          const graph = registry && typeof registry.graph === 'function' ? registry.graph() : null;
+          const raw = graph && Array.isArray(graph.entries) ? graph.entries : [];
+          const modules = raw.map((item) => (typeof item === 'string' ? item : item && item.id ? item.id : String(item)));
+          const loader = readService(ctx, 'loader');
+          let loaded = [];
+          try {
+            if (loader && typeof loader.entries === 'function') {
+              loaded = [...loader.entries()].map((entry) => entry?.options?.name ?? entry?.name ?? null).filter(Boolean);
+            }
+          } catch {
+            loaded = [];
+          }
+          const body = JSON.stringify({
+            ok: true,
+            comboUrl: graph && graph.url ? graph.url : null,
+            rev: graph && graph.rev ? graph.rev : null,
+            modules,
+            hasGamesim: modules.includes('@local/dsh-game-sim') || modules.includes('dsh-game-sim'),
+            loaded,
+          }, null, 1);
+          res.writeHead(200, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' });
+          res.end(body);
+        },
+      });
+      if (typeof dispose === 'function') disposers.push(dispose);
+    } catch (error) {
+      log.warn({ event: 'gamesim.modules-route-failed', message: String(error && error.message ? error.message : error) });
+    }
+  }
+
   function registerPanel() {
     if (config.route === false) return;
     if (typeof ctx.inject === 'function') {
       try {
         ctx.inject(['webServer'], (child) => {
           const webServer = child?.webServer ?? (typeof child?.get === 'function' ? child.get('webServer') : undefined);
+          registerModulesRoute(webServer);
           mountPanel(webServer);
         });
       } catch {

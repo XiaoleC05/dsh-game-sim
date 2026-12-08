@@ -2,7 +2,7 @@
 // 槽位契约与 dsh-confluence 一致：sidebar.panellist 出图标，main 出内容（key 与 id 同名）。
 // 零 node:*、零 @deepseek-ai 静态导入、零构建步骤；数据由面板自身走 HTTP/SSE。
 window.__ModuleLoader__.load({
-  id: 'dsh-game-sim',
+  id: '@local/dsh-game-sim',
   factory(require) {
     const React = require('react');
     const h = React.createElement;
