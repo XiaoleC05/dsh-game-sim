@@ -27,20 +27,26 @@ export function apply(ctx, config) {
   const cascadeSettings = settings.cascade === false ? null : settings.cascade && typeof settings.cascade === 'object' ? settings.cascade : {};
   const plugins = [createHostPlugin(ctx, settings)];
   if (cascadeSettings) {
-    plugins.push(
-      createCascadeHostPlugin(ctx, {
-        workspace: cascadeSettings.workspace || settings.workspace,
-        channel: cascadeSettings.channel ?? 'auto',
-        relayBaseUrl: cascadeSettings.relayBaseUrl,
-        relayApiKey: cascadeSettings.relayApiKey,
-        tokenLimit: cascadeSettings.tokenLimit,
-        nodeTimeoutMs: cascadeSettings.nodeTimeoutMs,
-        panel: cascadeSettings.panel,
-        panelPort: cascadeSettings.panelPort,
-        route: cascadeSettings.route,
-        storageRoot: cascadeSettings.storageRoot,
-      }),
-    );
+    // 构造期抛错不能冒到 Cordis，否则整个 profile 的插件组合都会挂掉。
+    try {
+      plugins.push(
+        createCascadeHostPlugin(ctx, {
+          workspace: cascadeSettings.workspace || settings.workspace,
+          channel: cascadeSettings.channel ?? 'auto',
+          defaultProvider: cascadeSettings.defaultProvider || '',
+          relayBaseUrl: cascadeSettings.relayBaseUrl,
+          relayApiKey: cascadeSettings.relayApiKey,
+          tokenLimit: cascadeSettings.tokenLimit,
+          nodeTimeoutMs: cascadeSettings.nodeTimeoutMs,
+          panel: cascadeSettings.panel,
+          panelPort: cascadeSettings.panelPort,
+          route: cascadeSettings.route,
+          storageRoot: cascadeSettings.storageRoot,
+        }),
+      );
+    } catch (error) {
+      warn(ctx, 'cascade.construct.failed', error);
+    }
   }
 
   const disposes = [];

@@ -16,6 +16,8 @@
         cascade:
           # auto：有 DSH llm 走宿主，有中转站配置走 relay，都没有走离线 sim。
           channel: auto
+          # 队列里只写裸模型名时用它补路由，例如 codex。留空则要求写 provider/model。
+          defaultProvider: ''
           # 中转站（OpenAI 兼容）。留空 = 未配置。
           relayBaseUrl: ''
           relayApiKey: ''
