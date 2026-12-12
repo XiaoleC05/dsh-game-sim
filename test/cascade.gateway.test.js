@@ -29,10 +29,9 @@ function scriptedPort(script) {
         throw error;
       }
       if (step && typeof step === 'object' && step.hang) {
-        // 挂住但不拖慢测试进程：定时器不引用事件循环
+        // 挂住足够久让调用方超时；定时器要留在事件循环里，否则 CI 上进程会提前退出。
         await new Promise((resolve) => {
-          const timer = setTimeout(resolve, 400);
-          timer.unref?.();
+          setTimeout(resolve, 400);
         });
         return;
       }
