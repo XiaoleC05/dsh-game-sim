@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>多模型协同推演控制台</title>
+    <link rel="stylesheet" href="./styles.css" />
+  </head>
+  <body>
+    <a class="skip-link" href="#main">跳到主内容</a>
+    <header class="app-header">
+      <div class="app-brand">
+        <h1>多模型协同推演控制台</h1>
+        <p class="app-sub" id="app-sub">提案 → 审查 → 裁决，每个节点都留痕，结论可回放。</p>
+      </div>
+      <nav class="tabs" aria-label="控制台视图">
+        <a class="tab" href="#/setup" data-route="setup">新建</a>
+        <a class="tab" href="#/history" data-route="history">历史</a>
+        <a class="tab" href="#/live" data-route="live">运行</a>
+        <a class="tab" href="#/trace" data-route="trace">轨迹</a>
+        <a class="tab" href="#/diff" data-route="diff">差异</a>
+        <a class="tab" href="#/metrics" data-route="metrics">指标</a>
+        <a class="tab" href="#/replay" data-route="replay">回放</a>
+        <a class="tab" href="#/eval" data-route="eval">评测</a>
+      </nav>
+    </header>
+    <div class="notice" id="global-notice" role="status" aria-live="polite" hidden></div>
+    <main id="main" tabindex="-1">
+      <div id="cascade-app" class="view"></div>
+    </main>
+    <footer class="app-footer">
+      <span>数据来自同源接口 <code>./../api</code>，页面零构建、零外部依赖。</span>
+      <span id="app-version"></span>
+    </footer>
+    <script type="module" src="./app.js"></script>
+  </body>
+</html>

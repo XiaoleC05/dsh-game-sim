@@ -1,0 +1,556 @@
+/**
+ * 控制台 HTTP 接口。挂到宿主 web server 的 /cascade 前缀，也可以独立 listen。
+ * 所有响应都是 { ok, ... }；错误带 status，面板据此展示 401/403/404/409。
+ */
+import { readFile } from 'node:fs/promises';
+import { extname, join, normalize, resolve, sep } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { ERRORS, SPACE, TASK_STATUS } from '../shared/constants.js';
+import { SKILLS, resolveSkill } from '../skills.js';
+import { SCENARIOS } from '../scenarios.js';
+import { DEFAULT_POOL, LINEUP_PRESETS, listPool, queueFromPreset, describeQueue } from '../pool.js';
+import { buildTask, summarizeTask } from '../task.js';
+import { assertRead, auditEvent, canWrite, resolveSession } from '../auth.js';
+import { crossDiff } from '../diff.js';
+import { buildReport } from '../compose.js';
+import { clusterTimeline } from './timeline.js';
+import * as evalModule from '../eval/harness.js';
+
+const PANEL_DIR = fileURLToPath(new URL('./', import.meta.url));
+const MIME = {
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'text/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.svg': 'image/svg+xml',
+  '.json': 'application/json; charset=utf-8',
+};
+
+function sendJson(res, status, payload) {
+  const body = JSON.stringify(payload);
+  res.writeHead(status, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' });
+  res.end(body);
+}
+
+async function readJsonBody(req) {
+  const chunks = [];
+  let size = 0;
+  for await (const chunk of req) {
+    size += chunk.length;
+    if (size > 2_000_000) throw new Error('请求体过大');
+    chunks.push(chunk);
+  }
+  if (size === 0) return {};
+  return JSON.parse(Buffer.concat(chunks).toString('utf8'));
+}
+
+/**
+ * @param {object} options
+ * @param {object} options.store
+ * @param {object} options.engine
+ * @param {string} [options.channel] 当前通道标识，展示用
+ * @param {object} [options.verifier] 母平台令牌校验器
+ * @param {string} [options.basePath]
+ */
+export function createCascadeHandler(options = {}) {
+  const store = options.store;
+  const engine = options.engine;
+  if (!store || !engine) throw new Error('控制台需要 store 与 engine');
+  const basePath = typeof options.basePath === 'string' ? options.basePath.replace(/\/+$/, '') : '';
+  const verifier = options.verifier ?? null;
+  const channel = options.channel ?? 'sim';
+  const panelDir = options.panelDir ?? PANEL_DIR;
+  const pollMs = Number(options.pollMs) > 0 ? Number(options.pollMs) : 150;
+  let harnessInstance = null;
+  let evalRunning = false;
+
+  /** 评测器惰性创建：不跑评测就不碰 eval 模块的落盘目录。 */
+  function harnessOf() {
+    if (harnessInstance) return harnessInstance;
+    if (typeof options.evalHarness === 'object' && options.evalHarness !== null) {
+      harnessInstance = options.evalHarness;
+      return harnessInstance;
+    }
+    const { createEvalHarness } = options.evalModules ?? evalModule;
+    harnessInstance = createEvalHarness({ workspace: store.workspace, config: { channel } });
+    return harnessInstance;
+  }
+
+  function routeOf(req) {
+    const url = new URL(req.url, 'http://127.0.0.1');
+    let path = url.pathname;
+    if (basePath && (path === basePath || path.startsWith(basePath + '/'))) path = path.slice(basePath.length) || '/';
+    return { url, path };
+  }
+
+  function staticRelative(path) {
+    if (path === '/' || path === '/panel' || path === '/panel/') return 'index.html';
+    const match = /^\/(?:panel|assets)\/(.+)$/.exec(path);
+    return match ? match[1] : null;
+  }
+
+  async function readTaskOrThrow(taskId) {
+    const task = await store.readTask(taskId);
+    if (!task) {
+      const error = new Error(ERRORS.UNKNOWN_TASK + '：' + taskId);
+      error.status = 404;
+      throw error;
+    }
+    return task;
+  }
+
+  async function bootstrap() {
+    return {
+      ok: true,
+      version: options.version ?? null,
+      channel,
+      spaces: Object.values(SPACE),
+      scenarios: Object.values(SCENARIOS).map((scenario) => ({
+        id: scenario.id,
+        name: scenario.name,
+        summary: scenario.summary,
+        skillId: scenario.skillId,
+        defaultQueueLength: scenario.defaultQueueLength,
+        sampleQuestion: scenario.sampleQuestion,
+        sampleConstraints: scenario.sampleConstraints,
+      })),
+      skills: Object.values(SKILLS).map((skill) => ({
+        id: skill.id,
+        name: skill.name,
+        description: skill.description,
+        standards: skill.standards,
+        dimensions: skill.dimensions,
+        thresholds: skill.thresholds,
+        defaultQueueLength: skill.defaultQueueLength,
+        scenarioId: skill.scenarioId,
+      })),
+      pool: listPool(options.extraModels),
+      presets: LINEUP_PRESETS.map((preset) => ({ ...preset, queue: describeQueue(queueFromPreset(preset.id)) })),
+      defaultPreset: LINEUP_PRESETS[0].id,
+      roles: ['proposer', 'reviewer', 'judge'],
+      metricNotes: {
+        passRate: '成功返回信封且 status=PASS 的审查节点数 ÷ 成功返回信封的审查节点数',
+        disagreeRate: '成功返回信封且 status=DISAGREE 的审查节点数 ÷ 同一分母',
+        closureRate: '终稿给出采纳或驳回理由的异议数 ÷ 本局全部 DISAGREE 异议数',
+        savedTokenRate: '被跳过的 MN 估算 Token ÷（实际消耗 Token + 该估算 Token），仅早停任务',
+      },
+    };
+  }
+
+  async function listTasks(session, url) {
+    const space = url.searchParams.get('space');
+    const rows = await store.listTasks(space ? { space } : {});
+    const visible = rows.filter((task) => {
+      try {
+        assertRead(session, task);
+        return true;
+      } catch {
+        return false;
+      }
+    });
+    return { ok: true, tasks: visible.map(summarizeTask) };
+  }
+
+  async function createTask(session, body) {
+    const built = buildTask({ ...body, owner: { id: session.id, name: session.name } });
+    if (!built.ok) return { ok: false, status: 400, message: built.message };
+    const task = await store.createTask(built.task);
+    await auditEvent(store, 'task.created', { taskId: task.id, space: task.space, owner: session.id });
+    return { ok: true, status: 201, task: summarizeTask(task) };
+  }
+
+  function roundSummary(snapshot) {
+    if (!snapshot) return null;
+    return {
+      roundId: snapshot.roundId,
+      index: snapshot.index,
+      kind: snapshot.kind,
+      parentRoundId: snapshot.parentRoundId,
+      forkFromNode: snapshot.forkFromNode,
+      forkChanges: snapshot.forkChanges,
+      status: snapshot.status,
+      earlyStop: snapshot.earlyStop,
+      judgeEntered: snapshot.judgeEntered,
+      skipped: snapshot.skipped,
+      createdAt: snapshot.createdAt,
+      nodes: (snapshot.nodes ?? []).map((run) => ({
+        nodeId: run.nodeId,
+        role: run.role,
+        status: run.status,
+        modelId: run.modelId,
+        usedModelId: run.usedModelId,
+        latencyMs: run.latencyMs,
+        tokens: run.tokens,
+        failure: run.failure,
+        envelopeStatus: run.envelope?.status ?? null,
+        issues: run.envelope?.issues ?? [],
+        body: String(run.envelope?.body ?? run.cleaned ?? '').slice(0, 4000),
+        skipReason: run.skipReason ?? null,
+      })),
+      final: snapshot.final,
+      evidence: snapshot.evidence,
+      tree: snapshot.tree,
+      diffs: snapshot.diffs,
+      metrics: snapshot.metrics,
+      budget: snapshot.budget,
+      timeline: clusterTimeline(snapshot),
+    };
+  }
+
+  async function taskDetail(session, taskId) {
+    const task = await readTaskOrThrow(taskId);
+    assertRead(session, task);
+    const rounds = await store.listRounds(taskId);
+    const snapshots = [];
+    for (const row of rounds) {
+      snapshots.push(await store.readSnapshot(taskId, row.roundId));
+    }
+    return {
+      ok: true,
+      task: {
+        ...task,
+        canWrite: canWrite(session, task),
+        skill: resolveSkill(task.skillId, task.skillOverride),
+      },
+      rounds: snapshots.filter(Boolean).map(roundSummary),
+    };
+  }
+
+  async function startRun(session, taskId, body) {
+    const task = await readTaskOrThrow(taskId);
+    assertRead(session, task);
+    if (!canWrite(session, task)) return { ok: false, status: 403, message: '只有任务所有者可以启动流水线' };
+    if (engine.isRunning(taskId)) return { ok: false, status: 409, message: ERRORS.TASK_RUNNING };
+    if (task.queue.length < 3) return { ok: false, status: 400, message: ERRORS.QUEUE_TOO_SHORT };
+    await auditEvent(store, 'pipeline.started', { taskId, by: session.id });
+    // 后台跑，HTTP 立即返回，面板靠 SSE 跟。
+    engine
+      .run(task, { onDelta: () => {} })
+      .catch(async (error) => {
+        await auditEvent(store, 'pipeline.failed', { taskId, message: error?.message ?? String(error) });
+      });
+    return { ok: true, status: 202, taskId, note: '流水线已启动，跟随 SSE 查看进度' };
+  }
+
+  async function retryRound(session, taskId, roundId) {
+    const task = await readTaskOrThrow(taskId);
+    assertRead(session, task);
+    if (!canWrite(session, task)) return { ok: false, status: 403, message: '只有任务所有者可以重试' };
+    try {
+      const result = await engine.retry(task, roundId);
+      return { ok: true, status: 200, round: roundSummary(result) };
+    } catch (error) {
+      return { ok: false, status: 400, message: error.message };
+    }
+  }
+
+  async function fork(session, taskId, body) {
+    const task = await readTaskOrThrow(taskId);
+    assertRead(session, task);
+    if (!canWrite(session, task)) return { ok: false, status: 403, message: '只有任务所有者可以分叉' };
+    if (!body?.roundId) return { ok: false, status: 400, message: '缺少来源轨迹 roundId' };
+    try {
+      const result = await engine.fork(task, {
+        roundId: body.roundId,
+        fromNode: body.fromNode ?? null,
+        patch: body.patch ?? {},
+      });
+      await auditEvent(store, 'round.forked', { taskId, from: body.roundId, roundId: result.roundId, fromNode: body.fromNode ?? null });
+      return { ok: true, status: 201, round: roundSummary(result) };
+    } catch (error) {
+      return { ok: false, status: 400, message: error.message };
+    }
+  }
+
+  async function diffOf(session, taskId, roundId, url) {
+    const task = await readTaskOrThrow(taskId);
+    assertRead(session, task);
+    const snapshot = await store.readSnapshot(taskId, roundId);
+    if (!snapshot) return { ok: false, status: 404, message: ERRORS.UNKNOWN_ROUND };
+    const from = url.searchParams.get('from');
+    const to = url.searchParams.get('to');
+    if (!from || !to) return { ok: true, diffs: snapshot.diffs };
+    const cross = crossDiff(snapshot, from, to);
+    if (!cross) return { ok: false, status: 400, message: '节点编号不存在：' + from + ' / ' + to };
+    return { ok: true, cross };
+  }
+
+  async function reportOf(session, taskId, roundId) {
+    const task = await readTaskOrThrow(taskId);
+    assertRead(session, task);
+    const snapshot = await store.readSnapshot(taskId, roundId);
+    if (!snapshot) return { ok: false, status: 404, message: ERRORS.UNKNOWN_ROUND };
+    const text = buildReport(snapshot, task, {
+      scenarioName: SCENARIOS[task.scenarioId]?.name,
+      skillName: SKILLS[task.skillId]?.name,
+      channel,
+      generatedAt: new Date().toISOString(),
+      replayPath: roundId + '/replay.jsonl',
+    });
+    await auditEvent(store, 'report.exported', { taskId, roundId, by: session.id });
+    return { ok: true, status: 200, markdown: text, filename: roundId + '.md' };
+  }
+
+  /** 轨迹追问：只引用已落盘的信封、溯源树和报告，不请求模型。 */
+  async function ask(session, taskId, roundId, body) {
+    const task = await readTaskOrThrow(taskId);
+    assertRead(session, task);
+    const snapshot = await store.readSnapshot(taskId, roundId);
+    if (!snapshot) return { ok: false, status: 404, message: ERRORS.UNKNOWN_ROUND };
+    const question = String(body?.question ?? '').trim();
+    if (!question) return { ok: false, status: 400, message: '问题不能为空' };
+    const { answerTraceQuestion } = await import('./answer.js');
+    const answer = answerTraceQuestion(snapshot, question);
+    if (!answer) {
+      return {
+        ok: true,
+        status: 200,
+        answer: '本局记录里找不到能回答这个问题的内容。可以问某条异议为何被采纳或驳回，或某个节点为何给出 PASS / DISAGREE。',
+        citations: [],
+      };
+    }
+    return { ok: true, status: 200, answer: answer.text, citations: answer.citations };
+  }
+
+  async function streamEvents(req, res, taskId, roundId) {
+    const task = await store.readTask(taskId);
+    if (!task) {
+      sendJson(res, 404, { ok: false, message: ERRORS.UNKNOWN_TASK });
+      return;
+    }
+    res.writeHead(200, {
+      'content-type': 'text/event-stream; charset=utf-8',
+      'cache-control': 'no-store',
+      connection: 'keep-alive',
+      'x-accel-buffering': 'no',
+    });
+    res.write(': connected\n\n');
+    res.flushHeaders?.();
+    const send = (event, data) => {
+      if (!res.writableEnded) res.write('event: ' + event + '\ndata: ' + JSON.stringify(data) + '\n\n');
+    };
+    let cursor = Number(new URL(req.url, 'http://x').searchParams.get('after') ?? 0) || 0;
+    let closed = false;
+    let timer = null;
+    const stop = () => {
+      closed = true;
+      if (timer) clearInterval(timer);
+    };
+    req.on('close', stop);
+
+    const pump = async () => {
+      const events = await store.readEvents(taskId, roundId, cursor);
+      for (const event of events) {
+        cursor = Math.max(cursor, Number(event.seq) || 0);
+        send('trace', event);
+        if (event.type === 'round.end') {
+          const snapshot = await store.readSnapshot(taskId, roundId);
+          send('done', roundSummary(snapshot));
+          stop();
+          if (!res.writableEnded) res.end();
+          return true;
+        }
+      }
+      return false;
+    };
+
+    const finished = await pump().catch(() => false);
+    if (finished || closed) return;
+    let misses = 0;
+    timer = setInterval(() => {
+      if (closed) return;
+      pump()
+        .then((done) => {
+          if (done) return;
+          if (misses++ < 40) return;
+          send('error', { message: '该轨迹还没有可读事件：' + roundId });
+          stop();
+          if (!res.writableEnded) res.end();
+        })
+        .catch(() => stop());
+    }, pollMs);
+    timer.unref?.();
+  }
+
+  async function handleStatic(res, relative) {
+    const rootDir = resolve(panelDir);
+    const target = resolve(join(rootDir, normalize(relative)));
+    if (target !== rootDir && !target.startsWith(rootDir + sep)) {
+      sendJson(res, 404, { ok: false, message: '资源不存在' });
+      return;
+    }
+    try {
+      const text = await readFile(target);
+      res.writeHead(200, { 'content-type': MIME[extname(target)] ?? 'application/octet-stream', 'cache-control': 'no-store' });
+      res.end(text);
+    } catch {
+      sendJson(res, 404, { ok: false, message: '资源不存在' });
+    }
+  }
+
+  async function route(req, res) {
+    const { url, path } = routeOf(req);
+    const relative = staticRelative(path);
+
+    if (req.method === 'GET' && relative !== null) return handleStatic(res, relative);
+    if (req.method === 'GET' && path === '/favicon.ico') {
+      res.writeHead(204);
+      res.end();
+      return undefined;
+    }
+    if (req.method === 'GET' && path === '/panel-url') {
+      sendJson(res, 200, { url: (basePath || '') + '/panel/', sameOrigin: true });
+      return undefined;
+    }
+    if (req.method === 'GET' && path === '/api/bootstrap') {
+      sendJson(res, 200, await bootstrap());
+      return undefined;
+    }
+
+    // 事件流不带会话校验之外的处理：先解析会话再决定。
+    const sessionResult = await resolveSession(req, { verifier });
+    if (!sessionResult.ok) {
+      sendJson(res, 401, { ok: false, message: sessionResult.message });
+      return undefined;
+    }
+    const session = sessionResult.session;
+
+    if (req.method === 'GET' && path === '/api/tasks') {
+      sendJson(res, 200, await listTasks(session, url));
+      return undefined;
+    }
+    if (req.method === 'POST' && path === '/api/tasks') {
+      const outcome = await createTask(session, await readJsonBody(req));
+      sendJson(res, outcome.status ?? 200, outcome);
+      return undefined;
+    }
+
+    const detail = path.match(/^\/api\/tasks\/([^/]+)$/);
+    if (req.method === 'GET' && detail) {
+      sendJson(res, 200, await taskDetail(session, decodeURIComponent(detail[1])));
+      return undefined;
+    }
+
+    const run = path.match(/^\/api\/tasks\/([^/]+)\/run$/);
+    if (req.method === 'POST' && run) {
+      const outcome = await startRun(session, decodeURIComponent(run[1]), await readJsonBody(req));
+      sendJson(res, outcome.status ?? 200, outcome);
+      return undefined;
+    }
+
+    const roundRoute = path.match(/^\/api\/tasks\/([^/]+)\/rounds\/([^/]+)$/);
+    if (req.method === 'GET' && roundRoute) {
+      const taskId = decodeURIComponent(roundRoute[1]);
+      const roundId = decodeURIComponent(roundRoute[2]);
+      const task = await readTaskOrThrow(taskId);
+      assertRead(session, task);
+      const snapshot = await store.readSnapshot(taskId, roundId);
+      if (!snapshot) {
+        sendJson(res, 404, { ok: false, message: ERRORS.UNKNOWN_ROUND });
+        return undefined;
+      }
+      sendJson(res, 200, { ok: true, round: roundSummary(snapshot) });
+      return undefined;
+    }
+
+    const streamRoute = path.match(/^\/api\/tasks\/([^/]+)\/rounds\/([^/]+)\/stream$/);
+    if (req.method === 'GET' && streamRoute) {
+      await streamEvents(req, res, decodeURIComponent(streamRoute[1]), decodeURIComponent(streamRoute[2]));
+      return undefined;
+    }
+
+    const retryRoute = path.match(/^\/api\/tasks\/([^/]+)\/rounds\/([^/]+)\/retry$/);
+    if (req.method === 'POST' && retryRoute) {
+      const outcome = await retryRound(session, decodeURIComponent(retryRoute[1]), decodeURIComponent(retryRoute[2]));
+      sendJson(res, outcome.status ?? 200, outcome);
+      return undefined;
+    }
+
+    const diffRoute = path.match(/^\/api\/tasks\/([^/]+)\/rounds\/([^/]+)\/diff$/);
+    if (req.method === 'GET' && diffRoute) {
+      const outcome = await diffOf(session, decodeURIComponent(diffRoute[1]), decodeURIComponent(diffRoute[2]), url);
+      sendJson(res, outcome.status ?? 200, outcome);
+      return undefined;
+    }
+
+    const reportRoute = path.match(/^\/api\/tasks\/([^/]+)\/rounds\/([^/]+)\/report$/);
+    if (req.method === 'GET' && reportRoute) {
+      const outcome = await reportOf(session, decodeURIComponent(reportRoute[1]), decodeURIComponent(reportRoute[2]));
+      sendJson(res, outcome.status ?? 200, outcome);
+      return undefined;
+    }
+
+    const askRoute = path.match(/^\/api\/tasks\/([^/]+)\/rounds\/([^/]+)\/ask$/);
+    if (req.method === 'POST' && askRoute) {
+      const outcome = await ask(session, decodeURIComponent(askRoute[1]), decodeURIComponent(askRoute[2]), await readJsonBody(req));
+      sendJson(res, outcome.status ?? 200, outcome);
+      return undefined;
+    }
+
+    const forkRoute = path.match(/^\/api\/tasks\/([^/]+)\/fork$/);
+    if (req.method === 'POST' && forkRoute) {
+      const outcome = await fork(session, decodeURIComponent(forkRoute[1]), await readJsonBody(req));
+      sendJson(res, outcome.status ?? 200, outcome);
+      return undefined;
+    }
+
+    if (req.method === 'GET' && path === '/api/audit') {
+      sendJson(res, 200, { ok: true, rows: await store.readAudit(200) });
+      return undefined;
+    }
+
+    if (req.method === 'GET' && path === '/api/eval/results') {
+      try {
+        const latest = await harnessOf().latest();
+        sendJson(res, 200, latest ? { ok: true, running: evalRunning, result: latest } : { ok: true, running: evalRunning, result: null });
+      } catch (error) {
+        sendJson(res, 503, { ok: false, message: '评测模块不可用：' + error.message });
+      }
+      return undefined;
+    }
+
+    if (req.method === 'GET' && path === '/api/eval/runs') {
+      sendJson(res, 200, { ok: true, runs: await harnessOf().listRuns() });
+      return undefined;
+    }
+
+    if (req.method === 'POST' && path === '/api/eval/run') {
+      if (evalRunning) {
+        sendJson(res, 409, { ok: false, message: '已有评测在跑，等它结束' });
+        return undefined;
+      }
+      const body = await readJsonBody(req);
+      const harness = harnessOf();
+      evalRunning = true;
+      await auditEvent(store, 'eval.started', { caseIds: body?.caseIds ?? null, groups: body?.groups ?? null });
+      harness
+        .run({
+          caseIds: Array.isArray(body?.caseIds) && body.caseIds.length > 0 ? body.caseIds : undefined,
+          groups: Array.isArray(body?.groups) && body.groups.length > 0 ? body.groups : undefined,
+          ablation: body?.ablation !== false,
+        })
+        .catch(async (error) => {
+          await auditEvent(store, 'eval.failed', { message: error?.message ?? String(error) });
+        })
+        .finally(() => {
+          evalRunning = false;
+        });
+      sendJson(res, 202, { ok: true, running: true, note: '评测已启动，轮询 /api/eval/results' });
+      return undefined;
+    }
+
+    sendJson(res, 404, { ok: false, message: '未知接口：' + path });
+    return undefined;
+  }
+
+  return {
+    handle(req, res) {
+      return route(req, res).catch((error) => {
+        if (!res.headersSent) sendJson(res, error.status ?? 500, { ok: false, message: error.message });
+        else res.end();
+      });
+    },
+    /** 任务状态口径给测试用，避免两处各写一份。 */
+    statuses: TASK_STATUS,
+    models: DEFAULT_POOL,
+  };
+}
