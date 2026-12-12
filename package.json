@@ -1,6 +1,6 @@
 {
   "name": "@local/dsh-game-sim",
-  "version": "0.7.0",
+  "version": "0.7.1",
   "private": true,
   "type": "module",
   "description": "多角色博弈推演与多模型协同推演：轮流最优响应 + 级联审查与裁决，一句话开一局，离线可用。",
