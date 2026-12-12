@@ -1,0 +1,302 @@
+/**
+ * 三条模型通道，同一接口：{ id, label, model, stream({ model, messages, signal }) }。
+ * dsh    → 宿主 ctx.llm.stream，多模型靠 model 字段切换
+ * relay  → OpenAI 兼容中转站，统一 Key + 基地址
+ * sim    → 离线确定性模拟，验收与演示用；不连任何远端
+ * 选择顺序：显式配置 > 中转站（有 Key）> 宿主 > sim。
+ */
+import { MARK, roleOfPrompt, sliceBetween } from '../shared/markers.js';
+
+const TEXT_TYPES = new Set(['text-delta', 'text', 'delta', 'content_block_delta', 'content-block-delta']);
+
+function toBlocks(messages) {
+  return (Array.isArray(messages) ? messages : []).map((message) => {
+    const content = message?.content;
+    if (Array.isArray(content)) return { role: message.role, content };
+    return { role: message?.role ?? 'user', content: [{ type: 'text', text: String(content ?? '') }] };
+  });
+}
+
+function chunkText(chunk) {
+  if (typeof chunk === 'string') return chunk;
+  if (!chunk || typeof chunk !== 'object') return '';
+  if (chunk.type === 'finish') return '';
+  if (typeof chunk.text === 'string' && (chunk.type === undefined || TEXT_TYPES.has(chunk.type))) return chunk.text;
+  if (typeof chunk.delta === 'string') return chunk.delta;
+  if (chunk.delta && typeof chunk.delta.text === 'string') return chunk.delta.text;
+  if (Array.isArray(chunk.content)) {
+    return chunk.content.filter((block) => block?.type === 'text' && typeof block.text === 'string').map((block) => block.text).join('');
+  }
+  return '';
+}
+
+function readService(ctx, name) {
+  if (!ctx) return null;
+  try {
+    if (typeof ctx.get === 'function') {
+      const value = ctx.get(name);
+      if (value) return value;
+    }
+  } catch {
+    // 服务查询失败按缺席处理
+  }
+  try {
+    return ctx[name] ?? null;
+  } catch {
+    return null;
+  }
+}
+
+/** 宿主模型通道。多模型只是换 model 字段，同一 Key。 */
+export function createDshPort(options = {}) {
+  const service = readService(options.ctx, 'llm');
+  const available = Boolean(service && typeof service.stream === 'function');
+  return {
+    id: 'dsh',
+    label: '宿主模型',
+    available,
+    async *stream(request = {}) {
+      if (!available) throw new Error('llm service unavailable');
+      const stream = service.stream({
+        model: request.model,
+        messages: toBlocks(request.messages),
+        signal: request.signal,
+      });
+      for await (const chunk of stream) {
+        if (request.signal?.aborted) return;
+        if (chunk?.type === 'finish') return;
+        const text = chunkText(chunk);
+        if (text) yield { delta: text };
+      }
+    },
+  };
+}
+
+/** OpenAI 兼容中转站。流式解析 SSE，遇到 429 抛出带 status 的错误交给 gateway 退避。 */
+export function createRelayPort(options = {}) {
+  const baseUrl = String(options.baseUrl ?? '').replace(/\/+$/, '');
+  const apiKey = String(options.apiKey ?? '');
+  const fetchImpl = options.fetchImpl ?? globalThis.fetch;
+  const available = Boolean(baseUrl && apiKey && typeof fetchImpl === 'function');
+  const extraHeaders = options.headers && typeof options.headers === 'object' ? options.headers : {};
+
+  return {
+    id: 'relay',
+    label: '中转站',
+    available,
+    baseUrl,
+    async *stream(request = {}) {
+      if (!available) throw new Error('relay 未配置 baseUrl/apiKey');
+      const response = await fetchImpl(baseUrl + '/chat/completions', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', authorization: 'Bearer ' + apiKey, ...extraHeaders },
+        body: JSON.stringify({
+          model: request.model,
+          messages: (request.messages ?? []).map((message) => ({ role: message.role, content: String(message.content ?? '') })),
+          stream: true,
+          temperature: request.temperature ?? 0.3,
+        }),
+        signal: request.signal,
+      });
+      if (!response.ok) {
+        const detail = await response.text().catch(() => '');
+        const error = new Error('relay ' + response.status + ' ' + detail.slice(0, 200));
+        error.status = response.status;
+        throw error;
+      }
+      if (!response.body) {
+        const payload = await response.json();
+        const text = payload?.choices?.[0]?.message?.content ?? '';
+        if (text) yield { delta: String(text) };
+        return;
+      }
+      const decoder = new TextDecoder();
+      let buffer = '';
+      for await (const chunk of response.body) {
+        buffer += decoder.decode(chunk, { stream: true });
+        let index = buffer.indexOf('\n');
+        while (index >= 0) {
+          const line = buffer.slice(0, index).trim();
+          buffer = buffer.slice(index + 1);
+          if (line.startsWith('data:')) {
+            const payload = line.slice(5).trim();
+            if (payload && payload !== '[DONE]') {
+              try {
+                const parsed = JSON.parse(payload);
+                const delta = parsed?.choices?.[0]?.delta?.content;
+                if (typeof delta === 'string' && delta) yield { delta };
+              } catch {
+                // 心跳或半行，跳过
+              }
+            }
+          }
+          index = buffer.indexOf('\n');
+        }
+      }
+    },
+  };
+}
+
+function hash32(input) {
+  let hash = 2166136261;
+  const text = String(input ?? '');
+  for (let index = 0; index < text.length; index++) {
+    hash ^= text.charCodeAt(index);
+    hash = Math.imul(hash, 16777619);
+  }
+  return hash >>> 0;
+}
+
+function pick(seed, list) {
+  if (!list || list.length === 0) return null;
+  return list[seed % list.length];
+}
+
+/**
+ * 离线模拟通道。它只证明状态机、清洗、溯源与指标口径能跑通，
+ * 不代表任何真实模型的水平 —— 报告与文档都要这么写。
+ *
+ * annotations: { [questionKey]: { defects: [{id, keyword, hint}], claims: [{id, text}] } }
+ * questionKey 取问题前 60 个字。
+ */
+export function createSimPort(options = {}) {
+  const annotations = options.annotations ?? {};
+  const seedBase = Number(options.seed ?? 7);
+  const nodeCount = Number(options.nodeCount ?? 4);
+  const skillOn = options.skillOn !== false;
+
+  function annotate(prompt) {
+    const question = sliceBetween(prompt, MARK.QUESTION_OPEN, MARK.QUESTION_CLOSE);
+    // QUESTION 块第一行是问题本身，后面才是约束；标注表按问题首行对齐。
+    const key = question.split('\n')[0].trim().slice(0, 60);
+    const hit = annotations[key] ?? null;
+    return { question, hit };
+  }
+
+  function propose(prompt) {
+    const { question, hit } = annotate(prompt);
+    const seed = hash32(question) + seedBase;
+    const defects = hit?.defects ?? [];
+    const claims = hit?.claims ?? [];
+    const covered = defects.filter((_, index) => (seed + index) % 3 !== 0);
+    const title = question.split('\n')[0].slice(0, 40) || '待决问题';
+    const core = [
+      '方案主线：先锁硬约束，再定技术路线，最后给回退路径。',
+      covered.length > 0 ? '已处理：' + covered.map((item) => item.hint ?? item.keyword).join('；') : '',
+    ].filter(Boolean).join('\n');
+    const body = [
+      '针对「' + title + '」，给出如下方案：',
+      '1. 目标与范围：先锁定硬约束，再定技术路线；',
+      '2. 路径：分三步落地，每步给出验证方式；',
+      '3. 风险：列出主要失败模式与回退办法。',
+      covered.length > 0 ? '4. 已处理：' + covered.map((item) => item.hint ?? item.keyword).join('；') : '',
+      claims.length > 0 ? '5. 依据：' + claims.map((item) => item.text).join('；') : '',
+    ].filter(Boolean).join('\n');
+    return JSON.stringify({ status: 'PASS', issues: [], core, body });
+  }
+
+  function review(prompt) {
+    const { question, hit } = annotate(prompt);
+    const plan = sliceBetween(prompt, MARK.PLAN_OPEN, MARK.PLAN_CLOSE);
+    const seed = hash32(question + plan) + seedBase;
+    const defects = hit?.defects ?? [];
+    const missed = defects.filter((item) => !plan.includes(item.keyword) && !plan.includes(item.hint ?? item.keyword));
+    const issues = missed.map((item) => ({
+      target: '方案未处理：' + (item.hint ?? item.keyword),
+      suggestion: '在方案中补上对 ' + item.keyword + ' 的处置与验证方式',
+    }));
+    // 第 2 个审查者更容易附和：模拟"同族模型互相点头"，用于对照技能与盲审的作用。
+    const sycophant = skillOn && nodeCount >= 4 && (seed % 5 === 0);
+    if (!skillOn || issues.length === 0 || sycophant) {
+      return JSON.stringify({ status: 'PASS', issues: [], body: '审查通过：方案覆盖了主要风险，可以进入下一节点。' });
+    }
+    return JSON.stringify({
+      status: 'DISAGREE',
+      issues: issues.slice(0, 2),
+      body: '先列风险：' + issues.map((item) => item.target).join('；') + '。因此不同意当前方案直接通过。',
+    });
+  }
+
+  function judge(prompt) {
+    const { question, hit } = annotate(prompt);
+    const plan = sliceBetween(prompt, MARK.PLAN_OPEN, MARK.PLAN_CLOSE);
+    const disputes = sliceBetween(prompt, MARK.DISPUTES_OPEN, MARK.DISPUTES_CLOSE);
+    const claims = (hit?.claims ?? []).filter((item) => !disputes.includes(item.text));
+    const title = question.split('\n')[0].slice(0, 40) || '议题';
+    const rows = [
+      '终局定稿：' + title + ' 采用收敛后的方案。',
+      plan ? '方案要点：' + plan.split('\n').filter(Boolean).slice(0, 4).join(' / ') : '方案要点：沿用初始提案。',
+    ];
+    if (disputes && !disputes.includes('（本节点之前没有异议）')) {
+      const items = disputes
+        .split('\n')
+        .map((line) => line.replace(/^[-*]\s*/, '').trim())
+        .filter((line) => line && !line.startsWith('全部异议摘要') && !line.startsWith('前序异议摘要'));
+      rows.push('异议处理：');
+      for (const item of items) rows.push('- 采纳：' + item.slice(0, 160) + ' —— 理由：已并入终稿并补验证方式。');
+    } else {
+      rows.push('异议处理：本局无异议，审查链全部通过。');
+    }
+    if (claims.length > 0) rows.push('保留依据：' + claims.map((item) => item.text).join('；'));
+    return JSON.stringify({ action: 'final', status: 'PASS', issues: [], body: rows.join('\n') });
+  }
+
+  function single(prompt) {
+    const { question, hit } = annotate(prompt);
+    const claims = hit?.claims ?? [];
+    const title = question.split('\n')[0].slice(0, 40) || '议题';
+    const rows = ['直接给出方案：' + title, '1. 路线：按最短路径落地；', '2. 结论：可以执行。'];
+    if (claims.length > 0) rows.push('3. 依据：' + claims.map((item) => item.text).join('；'));
+    return JSON.stringify({ status: 'PASS', issues: [], body: rows.join('\n') });
+  }
+
+  const handlers = { proposer: propose, review, judge, single };
+
+  return {
+    id: 'sim',
+    label: '离线模拟',
+    available: true,
+    async *stream(request = {}) {
+      const prompt = (request.messages ?? []).map((message) => String(message.content ?? '')).join('\n');
+      const role = roleOfPrompt(prompt) ?? 'single';
+      const handler = handlers[role] ?? single;
+      const text = handler(prompt);
+      // 逐块吐字，走一遍与真实通道相同的增量路径。
+      const size = 24;
+      for (let index = 0; index < text.length; index += size) {
+        yield { delta: text.slice(index, index + size) };
+      }
+    },
+  };
+}
+
+/**
+ * 选通道。config.channel 显式指定优先，其次中转站，再次宿主，最后模拟。
+ * @returns {{ port: object, mode: string, reason: string }}
+ */
+export function pickPort(options = {}) {
+  const config = options.config ?? {};
+  const wanted = String(config.channel ?? 'auto');
+  const relay = createRelayPort({
+    baseUrl: config.relayBaseUrl ?? options.env?.DSH_CASCADE_RELAY_BASE_URL,
+    apiKey: config.relayApiKey ?? options.env?.DSH_CASCADE_RELAY_API_KEY,
+    headers: config.relayHeaders,
+  });
+  const dsh = createDshPort({ ctx: options.ctx });
+  const sim = createSimPort({ annotations: options.annotations, seed: config.seed, nodeCount: options.nodeCount, skillOn: options.skillOn });
+
+  if (wanted === 'sim') return { port: sim, mode: 'sim', reason: '显式配置为离线模拟' };
+  if (wanted === 'relay') {
+    return relay.available
+      ? { port: relay, mode: 'relay', reason: '配置指定中转站' }
+      : { port: sim, mode: 'sim', reason: '中转站缺 baseUrl/apiKey，回落离线模拟' };
+  }
+  if (wanted === 'dsh') {
+    return dsh.available
+      ? { port: dsh, mode: 'dsh', reason: '配置指定宿主模型' }
+      : { port: sim, mode: 'sim', reason: '宿主没有 llm 服务，回落离线模拟' };
+  }
+  if (relay.available) return { port: relay, mode: 'relay', reason: '检测到中转站配置' };
+  if (dsh.available) return { port: dsh, mode: 'dsh', reason: '使用宿主模型服务' };
+  return { port: sim, mode: 'sim', reason: '没有可用远端通道，回落离线模拟' };
+}
