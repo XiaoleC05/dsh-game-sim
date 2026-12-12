@@ -185,3 +185,76 @@ test('host: 工作区解析顺序为会话路径优先于配置', () => {
   assert.equal(resolveWorkspace({}, { workspace: 'D:/b' }), 'D:/b');
   assert.equal(resolveWorkspace(null, {}).length > 0, true);
 });
+
+test('host: 走宿主真实通道跑完一局，每个节点都带上 provider 路由', async () => {
+  const workspace = await mkdtemp(join(tmpdir(), 'cascade-host-dsh-'));
+  const calls = [];
+  const providers = [
+    { id: 'codex' },
+    { id: 'claude-code' },
+    { id: 'deepseek-account' },
+  ];
+  const models = {
+    codex: [{ id: 'gpt-6.1-sol', name: 'GPT 6.1 Sol' }],
+    'claude-code': [{ id: 'claude-opus-5-5', name: 'Opus 5.5' }],
+    'deepseek-account': [{ id: 'deepseek-flash', name: 'DeepSeek Flash' }],
+  };
+  // 假宿主 llm：记录每次请求的 provider/model，按角色回合法信封。
+  const llm = {
+    listProviders: () => providers,
+    listModels: async (provider) => models[provider] ?? [],
+    async *stream(request) {
+      calls.push({ provider: request.provider, model: request.model });
+      // messages 的 content 是块数组，拼文本要先取每块的 text。
+      const prompt = (request.messages ?? [])
+        .map((message) => (Array.isArray(message.content)
+          ? message.content.map((block) => (typeof block === 'string' ? block : block?.text ?? '')).join('')
+          : String(message.content ?? '')))
+        .join('\n');
+      let text;
+      if (prompt.includes('[[ROLE:PROPOSER]]')) {
+        text = JSON.stringify({ status: 'PASS', issues: [], body: '建议先拆读写分离，再评估分库。' });
+      } else if (prompt.includes('[[ROLE:REVIEW]]')) {
+        // 故意给一条异议，触发裁决节点，让三个模型都真的被调用。
+        text = JSON.stringify({ status: 'DISAGREE', issues: ['缺双写回滚预案'], body: '方案可行，但缺回滚预案。' });
+      } else {
+        text = JSON.stringify({ action: 'final', status: 'PASS', issues: [], body: '定稿：先拆读写分离。' });
+      }
+      for (let index = 0; index < text.length; index += 16) yield { delta: text.slice(index, index + 16) };
+      yield { type: 'finish' };
+    },
+  };
+  const { ctx, tools } = fakeContext();
+  ctx.llm = llm;
+  ctx.get = (name) => ctx[name];
+
+  const plugin = createCascadeHostPlugin(ctx, { workspace, channel: 'dsh', route: false, panel: false });
+  const dispose = await plugin.activate();
+  try {
+    const runTool = tools.find((tool) => tool.name === 'cascade_run');
+    assert.ok(runTool, '缺少 cascade_run 工具');
+    const run = await runTool.execute({
+      question: '订单库要不要拆？',
+      scenarioId: 'architecture',
+      models: ['codex/gpt-6.1-sol', 'claude-code/claude-opus-5-5', 'deepseek-account/deepseek-flash'],
+    }, { agent: null });
+
+    assert.ok(run.value.taskId, '应返回 taskId');
+    assert.match(run.text, /轨迹/);
+    // 审查节点可能因为风险条数不够而重试一次，所以只要求至少三次真实请求。
+    assert.ok(calls.length >= 3, '提案、审查、裁决三个节点都该发出请求，实际 ' + calls.length);
+    // 关键断言：provider 与 model 分开传，不是把整串塞给 model。
+    for (const call of calls) {
+      assert.ok(call.provider, '每次请求都必须带 provider：' + JSON.stringify(call));
+      assert.equal(call.model.includes('/'), false, 'model 不能带路由前缀：' + call.model);
+    }
+    const sent = new Set(calls.map((call) => call.provider + '/' + call.model));
+    assert.deepEqual([...sent].sort(), [
+      'claude-code/claude-opus-5-5',
+      'codex/gpt-6.1-sol',
+      'deepseek-account/deepseek-flash',
+    ]);
+  } finally {
+    await dispose();
+  }
+});
