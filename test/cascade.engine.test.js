@@ -317,8 +317,10 @@ test('engine: 报告写入磁盘且包含轨迹编号', async () => {
 });
 
 test('router: 盲审泄漏检测能抓出模型名与厂商', () => {
-  const queue = [{ modelId: 'gpt-5.1' }, { modelId: 'claude-sonnet-4.6' }, { modelId: 'qwen3-max' }];
-  assert.deepEqual(findBlindLeaks('本轮由 gpt-5.1 提出', queue), ['gpt-5.1']);
+  const queue = [{ modelId: 'codex/gpt-6.1-sol' }, { modelId: 'claude-code/claude-opus-5-5' }, { modelId: 'deepseek-account/deepseek-flash' }];
+  // 带路由的完整标识、裸模型名、厂商名三种写法都要抓到。
+  assert.deepEqual(findBlindLeaks('本轮由 codex/gpt-6.1-sol 提出', queue), ['codex/gpt-6.1-sol', 'gpt-6.1-sol']);
+  assert.deepEqual(findBlindLeaks('由 gpt-6.1-sol 先出方案', queue), ['gpt-6.1-sol']);
   assert.deepEqual(findBlindLeaks('使用 openai 的模型', queue), ['openai']);
   assert.deepEqual(findBlindLeaks('完全干净的提示', queue), []);
 });

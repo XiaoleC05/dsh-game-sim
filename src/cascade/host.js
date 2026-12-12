@@ -7,6 +7,7 @@ import { join } from 'node:path';
 import { createStore } from './store.js';
 import { createEngine } from './engine.js';
 import { createGateway, pickPort } from './gateway/index.js';
+import { DEFAULT_POOL, discoverPool } from './pool.js';
 import { createCascadeHandler } from './panel/api.js';
 import { createTokenVerifier } from './auth.js';
 import { buildReport } from './compose.js';
@@ -23,6 +24,15 @@ export const PLUGIN_NAME = 'cascade';
 export const MOUNT_PATH = '/cascade';
 export const PANEL_ROUTE = '/cascade/panel-url';
 export const VERSION = '1.0.0';
+/** 模型发现最多等这么久，超时就先用兜底池启动，不让面板卡住。 */
+const POOL_DISCOVERY_WAIT_MS = 3_000;
+
+/** 通道的中文名，面板和报告共用一份。 */
+export const CHANNEL_LABEL = Object.freeze({
+  dsh: '宿主模型',
+  relay: '中转站',
+  sim: '离线模拟',
+});
 
 function readService(ctx, name) {
   if (!ctx) return null;
@@ -102,12 +112,17 @@ export function createCascadeHostPlugin(ctx, config = {}) {
     const key = String(workspace ?? '.');
     if (contexts.has(key)) return contexts.get(key);
     const store = createStore({ workspace: key, root: config.storageRoot || undefined });
+    // provider 名单是可增长的数组：通道拿到的是同一个引用，
+    // 异步发现完成后新路由立刻生效，不用重建通道。
+    const providerNames = [];
     const picked = pickPort({
       ctx,
+      providers: providerNames,
       config: {
         channel: config.channel ?? 'auto',
         relayBaseUrl: config.relayBaseUrl,
         relayApiKey: config.relayApiKey,
+        defaultProvider: config.defaultProvider ?? '',
       },
       annotations: toAnnotations(),
       nodeCount: 4,
@@ -118,15 +133,74 @@ export function createCascadeHostPlugin(ctx, config = {}) {
       nodeTimeoutMs: config.nodeTimeoutMs ?? LIMITS.NODE_TIMEOUT_MS,
     });
     const engine = createEngine({ store, gateway });
-    const entry = { store, gateway, engine, mode: picked.mode, reason: picked.reason, port: picked.port };
+    const entry = {
+      store,
+      gateway,
+      engine,
+      mode: picked.mode,
+      reason: picked.reason,
+      port: picked.port,
+      providerNames,
+      pool: [...DEFAULT_POOL],
+      poolSource: 'default',
+      ready: null,
+    };
+    entry.ready = discoverModels(entry).catch((error) => {
+      log?.warn?.('cascade 模型发现失败，沿用兜底池：' + (error?.message ?? error));
+    });
     contexts.set(key, entry);
     return entry;
+  }
+
+  /**
+   * 问宿主要真实可用的 provider 与模型，用它替换兜底池。
+   * 宿主没有 llm 服务、或只拿到离线模拟通道时跳过。
+   */
+  async function discoverModels(entry) {
+    const llm = readService(ctx, 'llm');
+    if (!llm) return;
+    let routes = [];
+    try {
+      routes = typeof llm.listProviders === 'function' ? llm.listProviders() ?? [] : [];
+    } catch {
+      return;
+    }
+    for (const route of Array.isArray(routes) ? routes : []) {
+      const name = String(route?.id ?? route?.provider ?? route?.name ?? '').trim();
+      if (name && !entry.providerNames.includes(name)) entry.providerNames.push(name);
+    }
+    const found = await discoverPool(llm);
+    if (found.length === 0) return;
+    entry.pool = found;
+    entry.poolSource = 'host';
+  }
+
+  /** 等模型发现落定；超时也放行，用当前池启动。 */
+  async function ensurePool(entry) {
+    if (!entry.ready) return entry;
+    await Promise.race([entry.ready, new Promise((resolve) => setTimeout(resolve, POOL_DISCOVERY_WAIT_MS))]);
+    return entry;
+  }
+
+  /** 按场景长度从池里挑不重复的模型做默认队列。 */
+  function defaultModels(entry, length) {
+    const wanted = Math.max(1, Number(length) || 3);
+    const pool = Array.isArray(entry.pool) && entry.pool.length > 0 ? entry.pool : DEFAULT_POOL;
+    const picked = [];
+    for (const item of pool) {
+      if (picked.length >= wanted) break;
+      const modelId = String(item?.modelId ?? '').trim();
+      if (!modelId || picked.includes(modelId)) continue;
+      picked.push(modelId);
+    }
+    while (picked.length < wanted) picked.push(pool[picked.length % pool.length].modelId);
+    return picked;
   }
 
   /** 工具里跑一局：默认取场景默认技能与队列，允许显式覆盖。 */
   async function runOne(input, agent) {
     const workspace = resolveWorkspace(agent, config);
-    const entry = contextFor(workspace);
+    const entry = await ensurePool(contextFor(workspace));
     const scenarioId = String(input?.scenarioId ?? 'architecture');
     const scenario = getScenario(scenarioId);
     if (!scenario) throw new Error('未知场景：' + scenarioId);
@@ -134,7 +208,7 @@ export function createCascadeHostPlugin(ctx, config = {}) {
     if (!SKILLS[skillId]) throw new Error('未知技能：' + skillId);
     const models = Array.isArray(input?.models) && input.models.length > 0
       ? input.models
-      : ['deepseek-v4', 'gpt-5.1', 'claude-sonnet-4.6', 'qwen3-max'].slice(0, scenario.defaultQueueLength);
+      : defaultModels(entry, scenario.defaultQueueLength);
     const built = buildTask({
       question: String(input?.question ?? '').trim() || scenario.sampleQuestion,
       constraints: Array.isArray(input?.constraints) ? input.constraints : scenario.sampleConstraints,
@@ -390,6 +464,10 @@ export function createCascadeHostPlugin(ctx, config = {}) {
       store: entry.store,
       engine: entry.engine,
       channel: entry.mode,
+      channelLabel: CHANNEL_LABEL[entry.mode] ?? entry.mode,
+      channelReason: () => entry.reason,
+      pool: () => entry.pool,
+      poolSource: () => entry.poolSource,
       verifier,
       basePath: MOUNT_PATH,
       version: VERSION,
@@ -429,6 +507,10 @@ export function createCascadeHostPlugin(ctx, config = {}) {
         store: entry.store,
         engine: entry.engine,
         channel: entry.mode,
+        channelLabel: CHANNEL_LABEL[entry.mode] ?? entry.mode,
+        channelReason: () => entry.reason,
+        pool: () => entry.pool,
+        poolSource: () => entry.poolSource,
         verifier,
         basePath: '',
         version: VERSION,

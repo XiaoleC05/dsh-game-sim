@@ -16,9 +16,10 @@ import { LIMITS } from '../src/cascade/shared/constants.js';
 import { createEvalHarness } from '../src/cascade/eval/harness.js';
 import { toAnnotations } from '../src/cascade/eval/cases.js';
 import { buildReport } from '../src/cascade/compose.js';
+import { DEFAULT_POOL } from '../src/cascade/pool.js';
 
 const NL = String.fromCharCode(10);
-const DEFAULT_MODELS = ['deepseek-v4', 'gpt-5.1', 'claude-sonnet-4.6', 'qwen3-max'];
+const DEFAULT_MODELS = DEFAULT_POOL.slice(0, 4).map((item) => item.modelId);
 
 function usage() {
   return [

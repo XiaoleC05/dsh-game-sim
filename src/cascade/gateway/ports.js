@@ -6,6 +6,7 @@
  * 选择顺序：显式配置 > 中转站（有 Key）> 宿主 > sim。
  */
 import { MARK, roleOfPrompt, sliceBetween } from '../shared/markers.js';
+import { splitModelRef, modelName } from '../shared/model-ref.js';
 
 const TEXT_TYPES = new Set(['text-delta', 'text', 'delta', 'content_block_delta', 'content-block-delta']);
 
@@ -47,18 +48,30 @@ function readService(ctx, name) {
   }
 }
 
-/** 宿主模型通道。多模型只是换 model 字段，同一 Key。 */
+/**
+ * 宿主模型通道。模型池里的 `provider/model` 在这里拆开：
+ * DSH 的 llm.stream 必须同时拿到 provider 路由与 model id，只传 model 会被拒。
+ * providers 传已知路由名单；传 null 表示不校验，斜杠前缀一律当路由。
+ */
 export function createDshPort(options = {}) {
   const service = readService(options.ctx, 'llm');
   const available = Boolean(service && typeof service.stream === 'function');
+  const providers = options.providers ?? null;
+  const defaultProvider = String(options.defaultProvider ?? '');
   return {
     id: 'dsh',
     label: '宿主模型',
     available,
     async *stream(request = {}) {
       if (!available) throw new Error('llm service unavailable');
+      const ref = splitModelRef(request.model, { providers, defaultProvider });
+      if (!ref.provider) {
+        throw new Error('模型标识缺少 provider 路由：' + String(request.model ?? '') + '，写成 provider/model 或配置默认 provider');
+      }
+      if (!ref.model) throw new Error('模型标识缺少模型名：' + String(request.model ?? ''));
       const stream = service.stream({
-        model: request.model,
+        provider: ref.provider,
+        model: ref.model,
         messages: toBlocks(request.messages),
         signal: request.signal,
       });
@@ -91,7 +104,7 @@ export function createRelayPort(options = {}) {
         method: 'POST',
         headers: { 'content-type': 'application/json', authorization: 'Bearer ' + apiKey, ...extraHeaders },
         body: JSON.stringify({
-          model: request.model,
+          model: modelName(request.model),
           messages: (request.messages ?? []).map((message) => ({ role: message.role, content: String(message.content ?? '') })),
           stream: true,
           temperature: request.temperature ?? 0.3,
@@ -286,7 +299,11 @@ export function pickPort(options = {}) {
     apiKey: config.relayApiKey ?? options.env?.DSH_CASCADE_RELAY_API_KEY,
     headers: config.relayHeaders,
   });
-  const dsh = createDshPort({ ctx: options.ctx });
+  const dsh = createDshPort({
+    ctx: options.ctx,
+    providers: options.providers ?? null,
+    defaultProvider: config.defaultProvider ?? '',
+  });
   const sim = createSimPort({ annotations: options.annotations, seed: config.seed, nodeCount: options.nodeCount, skillOn: options.skillOn });
 
   if (wanted === 'sim') return { port: sim, mode: 'sim', reason: '显式配置为离线模拟' };

@@ -9,6 +9,7 @@
 import { MARK } from './shared/markers.js';
 import { describeSkill } from './skills.js';
 import { vendorOf } from './pool.js';
+import { modelName } from './shared/model-ref.js';
 
 const FORMAT_RULES = [
   '输出要求（违反即视为格式失败）：',
@@ -182,7 +183,7 @@ export function buildFixPrompt({ task, missing, finalBody }) {
 }
 
 /**
- * 盲审校验：送审提示里不许出现队列中任何前序节点的 model_id 或厂商名。
+ * 盲审校验：送审提示里不许出现队列中任何前序节点的模型名、带路由的标识或厂商名。
  * 返回命中的敏感串，空数组代表干净。
  */
 export function findBlindLeaks(prompt, queue, pool) {
@@ -191,6 +192,9 @@ export function findBlindLeaks(prompt, queue, pool) {
   for (const node of queue ?? []) {
     const modelId = String(node.modelId ?? '');
     if (modelId && text.includes(modelId)) leaks.push(modelId);
+    // 模型标识带 provider 前缀时，正文里只写裸模型名同样算泄漏。
+    const bare = modelName(modelId);
+    if (bare && bare !== modelId && text.includes(bare)) leaks.push(bare);
     const vendor = vendorOf(modelId, pool);
     if (vendor && vendor !== 'unknown' && text.toLowerCase().includes(vendor.toLowerCase())) leaks.push(vendor);
     if (node.fallbackModelId && text.includes(node.fallbackModelId)) leaks.push(node.fallbackModelId);

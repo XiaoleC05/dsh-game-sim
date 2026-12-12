@@ -1,49 +1,106 @@
 /**
  * 模型池与队列编排。
- * 队列合法性在这里判定：长度 3–5、model_id 唯一（备选模型也占名额）、角色由位置决定。
+ * 队列合法性在这里判定：长度 3–5、模型不重复（备选模型也占名额）、角色由位置决定。
  * 引擎不做二次猜测，启动前只调用 validateQueue。
+ *
+ * 模型标识统一写成 `provider/model`，例如 `claude-code/claude-opus-5-5`。
+ * 下面这份清单是本机的默认值，只在宿主查不到模型时兜底；正常路径是
+ * discoverPool() 从宿主 llm 服务实时读取。
  */
 import { ERRORS, LIMITS, NODE_ROLE } from './shared/constants.js';
+import { modelRoute } from './shared/model-ref.js';
 
-/** 中转站可维护的模型清单；面板新建任务时从这里选，也可以手填模型名。 */
+/** 兜底模型池：取自本机 DSH 已配的 provider 路由。 */
 export const DEFAULT_POOL = Object.freeze([
-  { modelId: 'deepseek-v4-flash', vendor: 'deepseek', label: 'DeepSeek V4 Flash', traits: ['快', '短输出'] },
-  { modelId: 'deepseek-v4', vendor: 'deepseek', label: 'DeepSeek V4', traits: ['长推理'] },
-  { modelId: 'gpt-5.1', vendor: 'openai', label: 'GPT-5.1', traits: ['发散'] },
-  { modelId: 'gpt-5-mini', vendor: 'openai', label: 'GPT-5 mini', traits: ['快'] },
-  { modelId: 'claude-sonnet-4.6', vendor: 'anthropic', label: 'Claude Sonnet 4.6', traits: ['审计', '稳健'] },
-  { modelId: 'gemini-3-pro', vendor: 'google', label: 'Gemini 3 Pro', traits: ['归纳'] },
-  { modelId: 'qwen3-max', vendor: 'alibaba', label: 'Qwen3 Max', traits: ['中文', '归纳'] },
-  { modelId: 'kimi-k2', vendor: 'moonshot', label: 'Kimi K2', traits: ['长文'] },
+  { modelId: 'deepseek-account/deepseek-flash', vendor: 'deepseek', label: 'DeepSeek Flash', traits: ['快', '便宜'] },
+  { modelId: 'claude-code/claude-opus-5-5', vendor: 'anthropic', label: 'Opus 5.5', traits: ['审计', '长推理'] },
+  { modelId: 'claude-code/claude-sonnet-5-5', vendor: 'anthropic', label: 'Sonnet 5.5', traits: ['均衡'] },
+  { modelId: 'claude-code/claude-haiku-5-5', vendor: 'anthropic', label: 'Haiku 5.5', traits: ['快'] },
+  { modelId: 'codex/gpt-6.2-astra', vendor: 'openai', label: 'GPT 6.2 Astra', traits: ['发散'] },
+  { modelId: 'codex/gpt-6.1-sol', vendor: 'openai', label: 'GPT 6.1 Sol', traits: ['稳健'] },
+  { modelId: 'grok-build/grok-4.7', vendor: 'xai', label: 'Grok 4.7', traits: ['直给'] },
+  { modelId: 'antigravity/gemini-4-hydrogen', vendor: 'google', label: 'Gemini 4 Hydrogen', traits: ['归纳', '大上下文'] },
 ]);
 
 /** 四套异构搭配预设，用户把预设映射到已配置模型后可以再拖拽改顺序。 */
 export const LINEUP_PRESETS = Object.freeze([
   {
     id: 'divergent-reason-inductive',
-    name: '发散提案 + 推理审查 + 归纳裁决',
-    intent: '提案要广，审查要深，裁决要收。',
-    models: ['gpt-5.1', 'deepseek-v4', 'qwen3-max'],
+    name: '发散提案 + 深度审查 + 快速裁决',
+    intent: '提案要广，审查要深，裁决要快。',
+    models: ['codex/gpt-6.2-astra', 'claude-code/claude-opus-5-5', 'deepseek-account/deepseek-flash'],
   },
   {
     id: 'robust-audit-inductive',
-    name: '稳健提案 + 审计审查 + 归纳裁决',
-    intent: '提案求稳，只让审计型模型找漏洞。',
-    models: ['claude-sonnet-4.6', 'deepseek-v4', 'qwen3-max'],
+    name: '稳健提案 + 同族审计 + 跨族裁决',
+    intent: '提案求稳，让 Opus 找漏洞，最后换个厂做裁判。',
+    models: ['claude-code/claude-sonnet-5-5', 'claude-code/claude-opus-5-5', 'codex/gpt-6.1-sol'],
   },
   {
     id: 'short-chain',
     name: '短输出审查链',
     intent: '队列压到 3 个节点，用快模型换时延。',
-    models: ['deepseek-v4-flash', 'gpt-5-mini', 'qwen3-max'],
+    models: ['claude-code/claude-haiku-5-5', 'deepseek-account/deepseek-flash', 'grok-build/grok-4.7'],
   },
   {
     id: 'cross-vendor',
     name: '跨厂商交替审查',
-    intent: '五个节点跨四家厂商，降低同族附和。',
-    models: ['gpt-5.1', 'claude-sonnet-4.6', 'deepseek-v4', 'gemini-3-pro', 'qwen3-max'],
+    intent: '五个节点跨五家厂商，降低同族附和。',
+    models: [
+      'codex/gpt-6.1-sol',
+      'claude-code/claude-opus-5-5',
+      'grok-build/grok-4.7',
+      'antigravity/gemini-4-hydrogen',
+      'deepseek-account/deepseek-flash',
+    ],
   },
 ]);
+
+/**
+ * 从宿主 llm 服务读真实可用的 provider 与模型。
+ * 任一步失败都返回空数组，调用方回落 DEFAULT_POOL。
+ * @param {{ listProviders?: () => Array<{id?: string}>, listModels?: (provider: string) => Promise<Array<{id?: string, name?: string}>> }} llm
+ * @param {{ include?: (item: {provider: string, modelId: string}) => boolean, max?: number }} [options]
+ */
+export async function discoverPool(llm, options = {}) {
+  if (!llm || typeof llm.listProviders !== 'function' || typeof llm.listModels !== 'function') return [];
+  let routes = [];
+  try {
+    routes = llm.listProviders() ?? [];
+  } catch {
+    return [];
+  }
+  const max = Number(options.max) > 0 ? Number(options.max) : 64;
+  const keep = typeof options.include === 'function' ? options.include : null;
+  const rows = [];
+  const seen = new Set();
+  for (const route of Array.isArray(routes) ? routes : []) {
+    const provider = String(route?.id ?? route?.provider ?? route?.name ?? '').trim();
+    if (!provider) continue;
+    let models = [];
+    try {
+      models = await llm.listModels(provider);
+    } catch {
+      continue;
+    }
+    for (const model of Array.isArray(models) ? models : []) {
+      const id = String(model?.id ?? model?.model ?? '').trim();
+      if (!id) continue;
+      const modelId = provider + '/' + id;
+      if (seen.has(modelId)) continue;
+      if (keep && !keep({ provider, modelId })) continue;
+      seen.add(modelId);
+      rows.push({
+        modelId,
+        vendor: provider,
+        label: String(model?.name ?? id).trim() || id,
+        traits: [],
+      });
+      if (rows.length >= max) return rows;
+    }
+  }
+  return rows;
+}
 
 export function listPool(extra = []) {
   const seen = new Set(DEFAULT_POOL.map((item) => item.modelId));
@@ -59,7 +116,9 @@ export function listPool(extra = []) {
 
 export function vendorOf(modelId, pool = DEFAULT_POOL) {
   const hit = pool.find((item) => item.modelId === modelId);
-  return hit ? hit.vendor : 'unknown';
+  if (hit) return hit.vendor;
+  // 池里没有时按斜杠前缀猜厂商；这里只影响展示与盲审关键词，不必严格校验路由。
+  return modelRoute(modelId) || 'unknown';
 }
 
 /** 位置决定角色：首格提案、末格裁决、中间全部审查。 */

@@ -99,10 +99,14 @@ export function createCascadeHandler(options = {}) {
   }
 
   async function bootstrap() {
+    // 池与通道状态是异步发现出来的，允许传函数惰性取，免得首屏读到一个空池。
+    const read = (value, fallback) => (typeof value === 'function' ? value() : (value ?? fallback));
     return {
       ok: true,
       version: options.version ?? null,
       channel,
+      channelLabel: read(options.channelLabel, channel),
+      channelReason: read(options.channelReason, null),
       spaces: Object.values(SPACE),
       scenarios: Object.values(SCENARIOS).map((scenario) => ({
         id: scenario.id,
@@ -123,7 +127,8 @@ export function createCascadeHandler(options = {}) {
         defaultQueueLength: skill.defaultQueueLength,
         scenarioId: skill.scenarioId,
       })),
-      pool: listPool(options.extraModels),
+      pool: listPool([...(read(options.pool, []) ?? []), ...(options.extraModels ?? [])]),
+      poolSource: read(options.poolSource, 'default'),
       presets: LINEUP_PRESETS.map((preset) => ({ ...preset, queue: describeQueue(queueFromPreset(preset.id)) })),
       defaultPreset: LINEUP_PRESETS[0].id,
       roles: ['proposer', 'reviewer', 'judge'],

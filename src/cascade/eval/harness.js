@@ -46,11 +46,12 @@ export function createEvalHarness(options = {}) {
   const root = options.root ?? join(workspace, '.cascade', 'eval');
   const store = options.store ?? createStore({ workspace, root });
   const config = options.config ?? { channel: 'auto' };
+  // 跨四家厂商，避免对照组之间因为同族模型互相附和而失真。
   const queue = options.queue ?? [
-    { modelId: 'deepseek-v4', fallbackModelId: null },
-    { modelId: 'gpt-5.1', fallbackModelId: null },
-    { modelId: 'claude-sonnet-4.6', fallbackModelId: null },
-    { modelId: 'qwen3-max', fallbackModelId: null },
+    { modelId: 'codex/gpt-6.1-sol', fallbackModelId: null },
+    { modelId: 'claude-code/claude-opus-5-5', fallbackModelId: null },
+    { modelId: 'grok-build/grok-4.7', fallbackModelId: null },
+    { modelId: 'deepseek-account/deepseek-flash', fallbackModelId: null },
   ];
   if (queue.length < LIMITS.MIN_QUEUE || queue.length > LIMITS.MAX_QUEUE) {
     throw new Error('评测队列长度必须在 3–5 之间');
@@ -65,7 +66,8 @@ export function createEvalHarness(options = {}) {
   function portFor(group) {
     const picked = pickPort({
       ctx: options.ctx,
-      config: { ...config, channel: config.channel ?? 'auto' },
+      providers: options.providers ?? null,
+      config: { ...config, channel: config.channel ?? 'auto', defaultProvider: config.defaultProvider ?? '' },
       annotations: toAnnotations(),
       nodeCount: queue.length,
       // 不开技能的组：模拟"模型没有约束时会附和"，用来对照技能的作用。
