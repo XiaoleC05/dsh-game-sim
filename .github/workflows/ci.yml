@@ -11,7 +11,7 @@ permissions:
 
 jobs:
   verify:
-    name: "测试与六项验收 / node ${{ matrix.node }}"
+    name: "测试与验收 / node ${{ matrix.node }}"
     runs-on: ubuntu-latest
     timeout-minutes: 15
     strategy:
@@ -28,20 +28,5 @@ jobs:
       - name: 单元与集成测试
         run: npm test
 
-      - name: 验收 · 收敛（60 局）
-        run: npm run accept:converge
-
-      - name: 验收 · 产物与确定性（25 项）
-        run: npm run accept:artifacts
-
-      - name: 验收 · 面板 HTTP/SSE（14 项）
-        run: npm run accept:panel
-
-      - name: 验收 · 模型通道降级与熔断（11 项）
-        run: npm run accept:llm
-
-      - name: 验收 · 宿主双入口与卸载保留（11 项）
-        run: npm run accept:host
-
-      - name: 验收 · 协同推演级联、分叉与评测（20 项）
+      - name: 验收 · 级联、分叉与评测（20 项）
         run: npm run accept:cascade

@@ -1,32 +1,24 @@
-# dsh-game-sim — bundle patch. 插入一行，挂载 ./index.js 里的宿主插件。
-# 两套面板：博弈推演在 /gamesim/panel-url，协同推演在 /cascade/panel-url，浏览器壳 client.js 读取后内嵌。
+# dsh-game-sim — bundle patch。插入一行，挂载 ./index.js 里的宿主插件。
+# 插件只提供多模型协同推演：面板在 /cascade/panel-url，浏览器壳 client.js 读取后内嵌。
 - insert:
-    - id: gamesim
+    - id: cascade
       name: '@local/dsh-game-sim'
       config:
         # 留空 = 用会话工作区；写死路径则所有推演都落在这一个目录。
         workspace: ''
-        # solver（离线确定）/ llm / mixed；没有 Key 或宿主 llm 时自动回落 solver。
-        channel: solver
-        # 是否启动本地面板（127.0.0.1:57410 起顺延）。
+        # auto：有 DSH llm 走宿主，有中转站配置走 relay，都没有走离线 sim。
+        channel: auto
+        # 队列里只写裸模型名时用它补路由，例如 codex。留空则要求写 provider/model。
+        defaultProvider: ''
+        # 中转站（OpenAI 兼容）。留空 = 未配置。
+        relayBaseUrl: ''
+        relayApiKey: ''
+        # Token 警戒线与单节点时限（毫秒）。
+        tokenLimit: 60000
+        nodeTimeoutMs: 60000
+        # 面板与路由：panel: false 只留命令与工具，不起页面。
         panel: true
-        # 单局最大轮次上限。
-        maxRounds: 24
-        # 多模型协同推演子系统。写成 cascade: false 可整体关掉。
-        cascade:
-          # auto：有 DSH llm 走宿主，有中转站配置走 relay，都没有走离线 sim。
-          channel: auto
-          # 队列里只写裸模型名时用它补路由，例如 codex。留空则要求写 provider/model。
-          defaultProvider: ''
-          # 中转站（OpenAI 兼容）。留空 = 未配置。
-          relayBaseUrl: ''
-          relayApiKey: ''
-          # Token 警戒线与单节点时限（毫秒）。
-          tokenLimit: 60000
-          nodeTimeoutMs: 60000
-          # 面板与路由：panel: false 只留命令与工具，不起页面。
-          panel: true
-          route: true
-          panelPort: 57510
-          # 轨迹根目录，相对工作区。
-          storageRoot: ''
+        route: true
+        panelPort: 57510
+        # 轨迹根目录，相对工作区。
+        storageRoot: ''

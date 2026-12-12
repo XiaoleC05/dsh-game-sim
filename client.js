@@ -1,4 +1,4 @@
-// dsh-game-sim — 浏览器壳：右侧栏两个页签（博弈推演 / 协同推演），内容同源 iframe，零构建。
+// dsh-game-sim — 浏览器壳：右侧栏一个页签（协同推演），内容同源 iframe，零构建。
 window.__ModuleLoader__.load({
   id: '@local/dsh-game-sim',
   factory(require) {
@@ -8,15 +8,6 @@ window.__ModuleLoader__.load({
       h('svg', { width: 18, height: 18, viewBox: '0 0 24 24', fill: 'none', 'aria-hidden': 'true' }, ...children);
     const S = { stroke: 'currentColor', strokeWidth: 1.5 };
     const FRAME = { border: '0', display: 'block', width: '100%', height: '100%', minHeight: '520px' };
-    // 三个节点连成环：博弈推演里的互相牵连。
-    function GameIcon() {
-      return svg(
-        h('circle', { cx: 12, cy: 5, r: 2.3, ...S }),
-        h('circle', { cx: 5.5, cy: 17.5, r: 2.3, ...S }),
-        h('circle', { cx: 18.5, cy: 17.5, r: 2.3, ...S }),
-        h('path', { d: 'M10.6 7.1 6.6 15.4M13.4 7.1 17.4 15.4M7.8 17.5h8.4', ...S, strokeWidth: 1.4 }),
-      );
-    }
     // 一排节点收束成一条线：提案 → 审查 → 裁决。
     function CascadeIcon() {
       return svg(
@@ -27,10 +18,7 @@ window.__ModuleLoader__.load({
       );
     }
 
-    const TABS = [
-      { key: 'gamesim', label: '博弈推演', route: '/gamesim/panel-url', icon: GameIcon, bin: 'bin/gamesim.js' },
-      { key: 'cascade', label: '协同推演', route: '/cascade/panel-url', icon: CascadeIcon, bin: 'bin/cascade.js' },
-    ];
+    const TAB = { key: 'cascade', label: '协同推演', route: '/cascade/panel-url', icon: CascadeIcon, bin: 'bin/cascade.js' };
     function makePage(tab) {
       return function PanelPage() {
         const [state, setState] = React.useState({ phase: 'loading', src: null });
@@ -65,13 +53,11 @@ window.__ModuleLoader__.load({
         const slots = ctx === null || ctx === undefined ? undefined : ctx.slots;
         if (slots === null || slots === undefined) return;
         if (typeof slots.inject !== 'function' || typeof slots.register !== 'function') return;
-        TABS.forEach((tab, index) => {
-          slots.inject('sidebar.panellist', () =>
-            slots.register({ name: 'sidebar.panellist', id: tab.key, order: 40 + index, label: () => tab.label }, tab.icon),
-          );
-          slots.inject('main', function* () {
-            yield slots.register({ name: 'main', key: tab.key }, makePage(tab));
-          });
+        slots.inject('sidebar.panellist', () =>
+          slots.register({ name: 'sidebar.panellist', id: TAB.key, order: 40, label: () => TAB.label }, TAB.icon),
+        );
+        slots.inject('main', function* () {
+          yield slots.register({ name: 'main', key: TAB.key }, makePage(TAB));
         });
       },
     };

@@ -9,29 +9,31 @@ const read = (relative) => readFile(join(ROOT, relative), 'utf8');
 test('client.js 是纯浏览器壳：零 node:*、零 src/ 依赖、零 @deepseek-ai 静态导入', async () => {
   const source = await read('client.js');
   assert.doesNotMatch(source, /from\s+['"]node:/);
-  assert.doesNotMatch(source, /from\s+['"][^'"]*src\/adapter/);
+  assert.doesNotMatch(source, /from\s+['"][^'"]*src\//);
   assert.doesNotMatch(source, /from\s+['"]@deepseek-ai/);
   assert.doesNotMatch(source, /require\(['"]@deepseek-ai/);
 });
 
-test('client.js 挂到右侧栏页签并通过动态地址连面板', async () => {
+test('client.js 挂到右侧栏单个页签并通过动态地址连面板', async () => {
   const source = await read('client.js');
   assert.match(source, /sidebar\.panellist/, '图标槽必须是 sidebar.panellist');
   assert.match(source, /name: 'main'/, '内容槽必须是 main');
   assert.doesNotMatch(source, /sidebar\.right\.pane\.tab/, '旧槽位不存在，不许回退');
   assert.match(source, /slots\.inject/);
   assert.match(source, /slots\.register/);
-  assert.match(source, /\/gamesim\/panel-url/);
+  assert.match(source, /\/cascade\/panel-url/);
   assert.match(source, /iframe/);
+  assert.equal(source.includes('/gamesim/'), false, '博弈推演已移除，不许残留');
   assert.ok(source.split(String.fromCharCode(10)).length <= 80, 'client.js 应保持精简');
 });
 
-test('manifest：exports 有 . / ./client / ./kernel，dsh 段声明 patch 与 web client', async () => {
+test('manifest：exports 只有协同推演，dsh 段声明 patch 与 web client', async () => {
   const pkg = JSON.parse(await read('package.json'));
   assert.equal(pkg.name, '@local/dsh-game-sim');
   assert.equal(pkg.exports['.'], './index.js');
   assert.equal(pkg.exports['./client'], './client.js');
-  assert.equal(pkg.exports['./kernel'], './src/kernel/index.js');
+  assert.equal(pkg.exports['./cascade'], './src/cascade/host.js');
+  assert.equal(pkg.exports['./kernel'], undefined, './kernel 指向已删除的模块');
   assert.equal(pkg.dsh.bundle.patch, './cordis.patch.yml');
   assert.equal(pkg.dsh.client.platform, 'web');
   assert.deepEqual(pkg.dsh.client.inject, ['@deepseek-ai/dsh-client-ui-sidebar', '@deepseek-ai/dsh-client-ui-layout']);
@@ -39,20 +41,24 @@ test('manifest：exports 有 . / ./client / ./kernel，dsh 段声明 patch 与 w
     assert.ok(pkg.files.includes(required), 'files 缺少 ' + required);
   }
   assert.equal(pkg.engines.dsh, '>=0.2.2-rc.5');
+  for (const script of Object.keys(pkg.scripts)) {
+    assert.equal(/gamesim|accept:(converge|artifacts|panel|llm|host|live)/.test(script), false, '残留脚本 ' + script);
+  }
 });
 
-test('bundle patch 插入一行 gamesim，命名与包名一致', async () => {
+test('bundle patch 只插入一行 cascade，命名与包名一致', async () => {
   const patch = await read('cordis.patch.yml');
   assert.match(patch, /- insert:/);
-  assert.match(patch, /id: gamesim/);
+  assert.match(patch, /id: cascade/);
   assert.match(patch, /name: '@local\/dsh-game-sim'/);
   assert.match(patch, /panel: true/);
+  assert.equal(/id: gamesim/.test(patch), false, '博弈推演配置应已移除');
 });
 
 test('locale 有中英标题与描述，icon 是 SVG', async () => {
   const zh = JSON.parse(await read('locale/zh.json'));
   const en = JSON.parse(await read('locale/en.json'));
-  assert.match(zh.meta.title, /博弈推演/);
+  assert.match(zh.meta.title, /协同推演/);
   assert.ok(zh.meta.description.length > 20);
   assert.ok(en.meta.title.length > 3);
   assert.ok(en.meta.description.length > 20);
@@ -61,10 +67,11 @@ test('locale 有中英标题与描述，icon 是 SVG', async () => {
   assert.ok((await stat(join(ROOT, 'icon.svg'))).size < 256 * 1024);
 });
 
-test('host 入口只做转交，真正的接线在 src/adapter/dshHost.js', async () => {
+test('host 入口只做转交，真正的接线在 src/cascade/host.js', async () => {
   const entry = await read('index.js');
   assert.match(entry, /export function apply\(ctx, config\)/);
-  assert.match(entry, /createHostPlugin/);
+  assert.match(entry, /createCascadeHostPlugin/);
   assert.match(entry, /ctx\.effect/);
   assert.doesNotMatch(entry, /from\s+['"]@deepseek-ai/);
+  assert.equal(/dshHost|gamesim/.test(entry), false, '博弈推演入口应已移除');
 });

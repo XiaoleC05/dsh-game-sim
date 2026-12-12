@@ -67,7 +67,7 @@ test('host: 注册命令、工具与两条面板路由', async () => {
   const prefix = routes.find((route) => route.path === MOUNT_PATH);
   assert.ok(prefix, '应挂载 /cascade 前缀');
   assert.equal(prefix.kind, 'prefix');
-  // 与既有博弈推演面板一致：宿主接受带 handle() 的处理器对象，也接受裸函数。
+  // 宿主接受带 handle() 的处理器对象，也接受裸函数。
   const callable = typeof prefix.handler === 'function' || typeof prefix.handler?.handle === 'function';
   assert.ok(callable, '前缀处理器必须可调用');
   const exact = routes.find((route) => route.path === PANEL_ROUTE);

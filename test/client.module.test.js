@@ -52,21 +52,17 @@ test('模块 id 等于包名，浏览器按 id 才能解析', async () => {
   assert.equal(typeof mod.factory, 'function');
 });
 
-test('apply 为两个页签各注册一对 sidebar.panellist 与 main', async () => {
+test('apply 只为一个页签注册一对 sidebar.panellist 与 main', async () => {
   const mod = await loadModule();
   const { plugin, slotNames, registrations } = applyModule(mod);
-  assert.deepEqual(slotNames, ['sidebar.panellist', 'main', 'sidebar.panellist', 'main']);
+  assert.deepEqual(slotNames, ['sidebar.panellist', 'main']);
   assert.equal(plugin.inject[0], 'slots');
   const list = registrations.find((item) => item.options.name === 'sidebar.panellist');
   const main = registrations.find((item) => item.options.name === 'main');
   assert.ok(list, '缺少 sidebar.panellist 注册');
   assert.ok(main, '缺少 main 注册');
-  assert.equal(list.options.id, 'gamesim');
-  assert.equal(main.options.key, 'gamesim');
-  const ids = registrations.filter((item) => item.options.name === 'sidebar.panellist').map((item) => item.options.id);
-  assert.deepEqual(ids, ['gamesim', 'cascade'], '两个页签 id 与内容槽 key 一一对应');
-  const cascadeIcon = registrations.filter((item) => item.options.name === 'sidebar.panellist')[1].component({});
-  assert.equal(cascadeIcon.type, 'svg');
+  assert.equal(list.options.id, 'cascade');
+  assert.equal(main.options.key, 'cascade');
   assert.equal(typeof list.component, 'function');
   assert.equal(typeof main.component, 'function');
 });
@@ -79,7 +75,7 @@ test('图标渲染成 svg，且 label 是可调用函数返回中文名', async 
   assert.equal(icon.type, 'svg');
   assert.ok(icon.props.width > 0 && icon.props.height > 0);
   assert.equal(typeof list.options.label, 'function');
-  assert.match(list.options.label(), /博弈推演/);
+  assert.match(list.options.label(), /协同推演/);
 });
 
 test('slots 缺失时不抛错（宿主没装 slots 服务也不能崩）', async () => {
