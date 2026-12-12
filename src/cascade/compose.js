@@ -37,7 +37,10 @@ export function composeFinal(round, task) {
     const text = bodyOf(confirmer);
     const proposer = nodes.find((run) => run.role === 'proposer');
     if (text && text.length >= MIN_CONFIRM_LENGTH) {
-      return { body: text, source: beforeJudgeId + ' 确认方案', judgeNodeId: null, confirmedBy: beforeJudgeId };
+      // 确认语常只说"通过"，方案主体还在提案节点；合并后读者才拿得到完整方案。
+      const core = bodyOf(proposer);
+      const body = core && !text.includes(core) ? core + '\n\n' + text : text;
+      return { body, source: beforeJudgeId + ' 确认方案', judgeNodeId: null, confirmedBy: beforeJudgeId };
     }
     return {
       body: bodyOf(proposer),
