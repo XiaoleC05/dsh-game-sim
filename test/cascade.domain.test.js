@@ -150,7 +150,7 @@ test('task: 默认值与限额被夹到合法区间', () => {
   assert.equal(built.ok, true);
   const task = built.task;
   assert.equal(task.limits.nodeTimeoutMs, 5_000);
-  assert.equal(task.limits.tokenLimit, 1_000);
+  assert.equal(task.limits.tokenLimit, 100);
   assert.equal(task.limits.maxRerun, 3);
   assert.deepEqual(task.constraints, ['不停机']);
   assert.equal(task.queue.length, SCENARIOS.architecture.defaultQueueLength);

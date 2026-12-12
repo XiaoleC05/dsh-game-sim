@@ -74,7 +74,7 @@ export function buildTask(input = {}, options = {}) {
   const now = options.now ?? new Date();
   const limits = {
     nodeTimeoutMs: clampNumber(input?.limits?.nodeTimeoutMs, LIMITS.NODE_TIMEOUT_MS, 5_000, 300_000),
-    tokenLimit: clampNumber(input?.limits?.tokenLimit, LIMITS.DEFAULT_TOKEN_LIMIT, 1_000, 10_000_000),
+    tokenLimit: clampNumber(input?.limits?.tokenLimit, LIMITS.DEFAULT_TOKEN_LIMIT, 100, 10_000_000),
     maxRerun: clampNumber(input?.limits?.maxRerun, LIMITS.MAX_RERUN, 0, 3),
     blind: input?.limits?.blind === false ? false : true,
   };
