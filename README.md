@@ -5,11 +5,33 @@
 
 一句话描述日常生活或软件工程里的多方分歧，就得到一场博弈推演：每轮谁选了什么、拿了多少分，结束后有报告、CSV 与全量轨迹。**没有 API Key 也能跑完**。
 
+## 多模型协同推演（M6）
+
+同一个插件里另有一条级联线：一个模型提方案，几个模型按预设 Review Skill 串联审查，链末裁决。全 PASS 在链末前一位早停；任一异议进入裁决；可从已完成节点分叉重跑。规格与接口见 [docs/CASCADE.md](docs/CASCADE.md)。
+
+```bash
+node bin/cascade.js run --question "单体订单系统要不要拆微服务？" --scenario architecture
+node bin/cascade.js panel                            # http://127.0.0.1:57510/panel/
+node bin/cascade.js eval --cases arch-01,debt-01     # 三组对照 + 全量上下文消融
+node scripts/acceptance/cascade.mjs                   # 20 项离线验收
+```
+
+实测输出（离线 sim 通道）：
+
+```
+节点    M1:pass M2:pass M3:pass M4:skipped
+走向    MN-1 早停，M4 未执行
+指标    通过率 100.0% · 异议率 0.0% · 闭环率 不适用 · 节省率 3.0%
+Token   1254/120000
+```
+
+DSH 里的入口：侧边栏「协同推演」页签、`/cascade <一句话>` 命令、`cascade_run` / `cascade_list` / `cascade_report` / `cascade_ask` / `cascade_eval` 五个工具。
+
 ## 现在能用（M5：内核 + 引擎 + 离线 CLI + 本地面板 + 模型通道 + DSH 宿主接入）
 
 ```bash
 node --version                          # 需要 Node ≥ 22
-node --test "test/**/*.test.js"         # 167 个单元/集成测试
+node --test "test/**/*.test.js"         # 257 个单元/集成测试
 node scripts/acceptance/converge.mjs    # 12 骨架 × 20 组 = 240 局收敛验收
 node scripts/acceptance/artifacts.mjs   # 产物、锚点、崩溃恢复、确定性（49 项）
 node scripts/acceptance/panel.mjs       # 面板 HTTP/SSE、自由描述开局与 g=0.6 跃迁（16 项）
@@ -26,8 +48,8 @@ node bin/gamesim.js panel               # 起本地面板
 实测输出（Node v22.19.0）：
 
 ```
-# tests 167
-# pass 167
+# tests 257
+# pass 257
 # fail 0
 ```
 

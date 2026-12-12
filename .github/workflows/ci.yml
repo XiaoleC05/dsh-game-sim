@@ -11,7 +11,7 @@ permissions:
 
 jobs:
   verify:
-    name: "测试与五项验收 / node ${{ matrix.node }}"
+    name: "测试与六项验收 / node ${{ matrix.node }}"
     runs-on: ubuntu-latest
     timeout-minutes: 15
     strategy:
@@ -42,3 +42,6 @@ jobs:
 
       - name: 验收 · 宿主双入口与卸载保留（11 项）
         run: npm run accept:host
+
+      - name: 验收 · 协同推演级联、分叉与评测（20 项）
+        run: npm run accept:cascade

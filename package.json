@@ -1,9 +1,9 @@
 {
   "name": "@local/dsh-game-sim",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "private": true,
   "type": "module",
-  "description": "多角色博弈推演：轮流最优响应 + 可插拔 LLM 通道，一句话开一局，离线可用。",
+  "description": "多角色博弈推演与多模型协同推演：轮流最优响应 + 级联审查与裁决，一句话开一局，离线可用。",
   "license": "MIT",
   "repository": {
     "type": "git",
@@ -14,11 +14,15 @@
     "dsh-plugin",
     "game-theory",
     "multi-agent",
-    "simulation"
+    "simulation",
+    "cascade",
+    "llm-evaluation"
   ],
   "exports": {
     ".": "./index.js",
     "./kernel": "./src/kernel/index.js",
+    "./cascade": "./src/cascade/host.js",
+    "./cascade/kernel": "./src/cascade/engine.js",
     "./client": "./client.js",
     "./locale/*.json": "./locale/*.json",
     "./icon": "./icon.svg"
@@ -27,6 +31,7 @@
     "index.js",
     "client.js",
     "cordis.patch.yml",
+    "bin",
     "src",
     "locale/*.json",
     "icon.svg",
@@ -40,7 +45,11 @@
     "accept:panel": "node scripts/acceptance/panel.mjs",
     "accept:llm": "node scripts/acceptance/llm-latency.mjs",
     "accept:host": "node scripts/acceptance/host.mjs",
-    "accept:live": "node scripts/acceptance/live.mjs"
+    "accept:live": "node scripts/acceptance/live.mjs",
+    "accept:cascade": "node scripts/acceptance/cascade.mjs",
+    "cascade": "node bin/cascade.js run",
+    "cascade:panel": "node bin/cascade.js panel",
+    "cascade:eval": "node bin/cascade.js eval"
   },
   "engines": {
     "node": ">=22",

@@ -1,5 +1,5 @@
 # dsh-game-sim — bundle patch. 插入一行，挂载 ./index.js 里的宿主插件。
-# 面板地址由宿主在 /gamesim/panel-url 暴露，浏览器壳 client.js 读取后内嵌。
+# 两套面板：博弈推演在 /gamesim/panel-url，协同推演在 /cascade/panel-url，浏览器壳 client.js 读取后内嵌。
 - insert:
     - id: gamesim
       name: '@local/dsh-game-sim'
@@ -12,3 +12,19 @@
         panel: true
         # 单局最大轮次上限。
         maxRounds: 24
+        # 多模型协同推演子系统。写成 cascade: false 可整体关掉。
+        cascade:
+          # auto：有 DSH llm 走宿主，有中转站配置走 relay，都没有走离线 sim。
+          channel: auto
+          # 中转站（OpenAI 兼容）。留空 = 未配置。
+          relayBaseUrl: ''
+          relayApiKey: ''
+          # Token 警戒线与单节点时限（毫秒）。
+          tokenLimit: 60000
+          nodeTimeoutMs: 60000
+          # 面板与路由：panel: false 只留命令与工具，不起页面。
+          panel: true
+          route: true
+          panelPort: 57510
+          # 轨迹根目录，相对工作区。
+          storageRoot: ''

@@ -1,0 +1,518 @@
+/**
+ * DSH 宿主接线：/cascade 同源路由与 SSE、命令、模型工具、后台作业进度。
+ * 每个可选项先探测再注册；服务缺席时降级不抛错，插件不会把宿主搞挂。
+ */
+import { createServer } from 'node:http';
+import { join } from 'node:path';
+import { createStore } from './store.js';
+import { createEngine } from './engine.js';
+import { createGateway, pickPort } from './gateway/index.js';
+import { createCascadeHandler } from './panel/api.js';
+import { createTokenVerifier } from './auth.js';
+import { buildReport } from './compose.js';
+import { SCENARIOS, getScenario } from './scenarios.js';
+import { SKILLS } from './skills.js';
+import { buildTask, summarizeTask } from './task.js';
+import { LIMITS, NODE_STATUS, TASK_STATUS } from './shared/constants.js';
+import { createEvalHarness } from './eval/harness.js';
+import { createSimPort } from './gateway/ports.js';
+import { toAnnotations } from './eval/cases.js';
+import { answerTraceQuestion } from './panel/answer.js';
+
+export const PLUGIN_NAME = 'cascade';
+export const MOUNT_PATH = '/cascade';
+export const PANEL_ROUTE = '/cascade/panel-url';
+export const VERSION = '1.0.0';
+
+function readService(ctx, name) {
+  if (!ctx) return null;
+  try {
+    if (typeof ctx.get === 'function') {
+      const value = ctx.get(name);
+      if (value !== undefined && value !== null) return value;
+    }
+  } catch {
+    // 服务查询失败按缺席处理
+  }
+  try {
+    return ctx[name] ?? null;
+  } catch {
+    return null;
+  }
+}
+
+function loggerOf(ctx) {
+  const log = ctx?.logger;
+  return {
+    info: (payload) => { try { log?.info?.(payload); } catch { /* 日志失败不影响业务 */ } },
+    warn: (payload) => { try { log?.warn?.(payload); } catch { /* 同上 */ } },
+  };
+}
+
+/** 工作区解析顺序：代理自带路径 → 配置 → 进程 cwd。 */
+export function resolveWorkspace(agent, config = {}) {
+  const candidates = [
+    agent?.workspace?.path,
+    agent?.workspacePath,
+    agent?.session?.cwd,
+    agent?.cwd,
+    config.workspace,
+    typeof process !== 'undefined' ? process.cwd() : '.',
+  ];
+  for (const value of candidates) if (typeof value === 'string' && value.trim().length > 0) return value;
+  return '.';
+}
+
+function ownerOf(agent) {
+  const id = String(agent?.session?.id ?? agent?.sessionId ?? 'local');
+  return { id: id.slice(0, 40), name: String(agent?.session?.title ?? '本机用户').slice(0, 40) };
+}
+
+function statusSummary(round) {
+  const nodes = (round.nodes ?? []).map((run) => run.nodeId + ':' + run.status).join(' ');
+  return [
+    '轨迹 ' + round.roundId + ' · ' + (round.status === 'done' ? '完成' : round.status),
+    '节点 ' + nodes,
+    round.earlyStop ? '在 MN-1 早停，' + (round.skipped ?? []).join('、') + ' 未执行' : round.judgeEntered ? '进入 MN 裁决' : '未进入裁决',
+    '指标 通过率 ' + fmt(round.metrics?.passRate) + ' · 异议率 ' + fmt(round.metrics?.disagreeRate) + ' · 闭环率 ' + fmt(round.metrics?.closureRate) + ' · 节省率 ' + fmt(round.metrics?.savedTokenRate),
+    'Token ' + (round.budget?.usedTokens ?? 0) + '/' + (round.budget?.limit ?? 0) + (round.budget?.truncated ? '（已截断）' : ''),
+    '最终方案来源 ' + (round.final?.source ?? '未记录'),
+  ].join('\n');
+}
+
+function fmt(value) {
+  return value === null || value === undefined ? '不适用' : (value * 100).toFixed(1) + '%';
+}
+
+/**
+ * @param {object} ctx Cordis 上下文
+ * @param {{ workspace?: string, channel?: string, relayBaseUrl?: string, relayApiKey?: string, tokenLimit?: number, nodeTimeoutMs?: number, route?: boolean, panel?: boolean, panelPort?: number }} [config]
+ */
+export function createCascadeHostPlugin(ctx, config = {}) {
+  const log = loggerOf(ctx);
+  const disposers = [];
+  const contexts = new Map();
+  const verifier = createTokenVerifier();
+  let panelUrl = null;
+  let panelServer = null;
+  let panelMounted = false;
+
+  /** 一个工作区一套 store/engine/gateway；面板与工具共用。 */
+  function contextFor(workspace) {
+    const key = String(workspace ?? '.');
+    if (contexts.has(key)) return contexts.get(key);
+    const store = createStore({ workspace: key, root: config.storageRoot || undefined });
+    const picked = pickPort({
+      ctx,
+      config: {
+        channel: config.channel ?? 'auto',
+        relayBaseUrl: config.relayBaseUrl,
+        relayApiKey: config.relayApiKey,
+      },
+      annotations: toAnnotations(),
+      nodeCount: 4,
+      skillOn: true,
+    });
+    const gateway = createGateway({
+      port: picked.port,
+      nodeTimeoutMs: config.nodeTimeoutMs ?? LIMITS.NODE_TIMEOUT_MS,
+    });
+    const engine = createEngine({ store, gateway });
+    const entry = { store, gateway, engine, mode: picked.mode, reason: picked.reason, port: picked.port };
+    contexts.set(key, entry);
+    return entry;
+  }
+
+  /** 工具里跑一局：默认取场景默认技能与队列，允许显式覆盖。 */
+  async function runOne(input, agent) {
+    const workspace = resolveWorkspace(agent, config);
+    const entry = contextFor(workspace);
+    const scenarioId = String(input?.scenarioId ?? 'architecture');
+    const scenario = getScenario(scenarioId);
+    if (!scenario) throw new Error('未知场景：' + scenarioId);
+    const skillId = String(input?.skillId ?? scenario.skillId);
+    if (!SKILLS[skillId]) throw new Error('未知技能：' + skillId);
+    const models = Array.isArray(input?.models) && input.models.length > 0
+      ? input.models
+      : ['deepseek-v4', 'gpt-5.1', 'claude-sonnet-4.6', 'qwen3-max'].slice(0, scenario.defaultQueueLength);
+    const built = buildTask({
+      question: String(input?.question ?? '').trim() || scenario.sampleQuestion,
+      constraints: Array.isArray(input?.constraints) ? input.constraints : scenario.sampleConstraints,
+      scenarioId,
+      skillId,
+      queue: models.map((modelId) => ({ modelId: String(modelId), fallbackModelId: null })),
+      space: input?.space === 'public' ? 'public' : 'private',
+      owner: ownerOf(agent),
+      limits: {
+        tokenLimit: Number(input?.tokenLimit) || config.tokenLimit || LIMITS.DEFAULT_TOKEN_LIMIT,
+        nodeTimeoutMs: config.nodeTimeoutMs ?? LIMITS.NODE_TIMEOUT_MS,
+        maxRerun: LIMITS.MAX_RERUN,
+        blind: true,
+      },
+    });
+    if (!built.ok) throw new Error(built.message);
+    const task = await entry.store.createTask(built.task);
+    const { latest } = await entry.engine.run(task);
+    return { task, round: latest, entry };
+  }
+
+  // ---- 命令 ----
+  function registerCommand(definition) {
+    const service = readService(ctx, 'commands');
+    if (!service || typeof service.register !== 'function') return false;
+    try {
+      const dispose = service.register(definition);
+      if (typeof dispose === 'function') disposers.push(dispose);
+      return true;
+    } catch (error) {
+      log.warn({ event: 'cascade.command.failed', name: definition.name, message: String(error?.message ?? error) });
+      return false;
+    }
+  }
+
+  function registerCommands() {
+    registerCommand({
+      name: 'cascade',
+      description: '用一句话起一次多模型级联推演，返回轨迹与最终方案摘要',
+      input: { hint: '<一句话问题，例如：单体订单系统要不要拆微服务？半年内交付>' },
+      handler: async ({ agent, rawInput }) => {
+        const question = String(rawInput ?? '').trim();
+        if (!question) {
+          return { kind: 'error', text: '用法：/cascade <问题>；例如 /cascade 单体订单系统要不要拆微服务？' };
+        }
+        try {
+          const { task, round } = await runOne({ question }, agent);
+          const report = buildReport(round, task, {
+            scenarioName: SCENARIOS[task.scenarioId]?.name,
+            skillName: SKILLS[task.skillId]?.name,
+            generatedAt: new Date().toISOString(),
+            replayPath: round.roundId + '/replay.jsonl',
+          });
+          await contextFor(resolveWorkspace(agent, config)).store.writeReport(task.id, round.roundId, report);
+          return {
+            kind: 'success',
+            text: ['任务 ' + task.id, statusSummary(round), '', round.final?.body ?? ''].join('\n'),
+          };
+        } catch (error) {
+          return { kind: 'error', text: '推演失败：' + String(error?.message ?? error) };
+        }
+      },
+    });
+
+    registerCommand({
+      name: 'cascade.list',
+      description: '列出当前工作区的级联推演任务',
+      handler: async ({ agent }) => {
+        const entry = contextFor(resolveWorkspace(agent, config));
+        const tasks = await entry.store.listTasks();
+        if (tasks.length === 0) return { kind: 'success', text: '还没有任务（' + entry.store.root + '）' };
+        return {
+          kind: 'success',
+          text: tasks
+            .map((task) => [task.id, task.status, task.scenarioId, task.title].join('  '))
+            .join('\n'),
+        };
+      },
+    });
+
+    registerCommand({
+      name: 'cascade.show',
+      description: '查看某个任务最近一条轨迹的报告',
+      input: { hint: '<taskId>' },
+      handler: async ({ agent, rawInput }) => {
+        const taskId = String(rawInput ?? '').trim();
+        if (!taskId) return { kind: 'error', text: '用法：/cascade.show <taskId>' };
+        const entry = contextFor(resolveWorkspace(agent, config));
+        const task = await entry.store.readTask(taskId);
+        if (!task) return { kind: 'error', text: '找不到该任务：' + taskId };
+        const roundId = task.latestRoundId;
+        if (!roundId) return { kind: 'error', text: '该任务还没有轨迹' };
+        const existing = await entry.store.readReport(taskId, roundId);
+        if (existing) return { kind: 'success', text: existing };
+        const snapshot = await entry.store.readSnapshot(taskId, roundId);
+        if (!snapshot) return { kind: 'error', text: '读不到轨迹快照' };
+        const text = buildReport(snapshot, task, {
+          scenarioName: SCENARIOS[task.scenarioId]?.name,
+          skillName: SKILLS[task.skillId]?.name,
+          generatedAt: new Date().toISOString(),
+        });
+        await entry.store.writeReport(taskId, roundId, text);
+        return { kind: 'success', text };
+      },
+    });
+  }
+
+  // ---- 模型工具 ----
+  function registerTools() {
+    const tools = readService(ctx, 'tools');
+    if (!tools || typeof tools.register !== 'function') {
+      log.info({ event: 'cascade.tools.skipped', reason: 'no-tools-service' });
+      return;
+    }
+    const definitions = [
+      {
+        name: 'cascade_run',
+        description:
+          '起一次多模型级联推演：M1 提案、M2..MN-1 串联审查、MN 裁决。全 PASS 在 MN-1 早停；任一 DISAGREE 进入 MN 定稿。返回轨迹与最终方案。',
+        parameters: {
+          type: 'object',
+          additionalProperties: false,
+          properties: {
+            question: { type: 'string', description: '自然语言决策问题' },
+            scenarioId: { type: 'string', enum: Object.keys(SCENARIOS), description: '演示场景' },
+            skillId: { type: 'string', enum: Object.keys(SKILLS), description: '预设 Review Skill' },
+            constraints: { type: 'array', items: { type: 'string' }, description: '硬约束' },
+            models: { type: 'array', items: { type: 'string' }, description: '3–5 个模型，按队列顺序' },
+            space: { type: 'string', enum: ['private', 'public'], description: '讨论空间' },
+            tokenLimit: { type: 'integer', minimum: 100, description: 'Token 警戒线' },
+          },
+          required: ['question'],
+        },
+        execute: async (input, context) => {
+          const { task, round } = await runOne(input, context?.agent ?? null);
+          return {
+            text: ['任务 ' + task.id, statusSummary(round), '', round.final?.body ?? ''].join('\n'),
+            value: { taskId: task.id, roundId: round.roundId, metrics: round.metrics, final: round.final?.body ?? '' },
+          };
+        },
+      },
+      {
+        name: 'cascade_list',
+        description: '列出当前工作区的级联推演任务。',
+        parameters: { type: 'object', additionalProperties: false, properties: {}, required: [] },
+        execute: async (input, context) => {
+          const entry = contextFor(resolveWorkspace(context?.agent ?? null, config));
+          const tasks = await entry.store.listTasks();
+          return {
+            text: tasks.length === 0 ? '还没有任务' : tasks.map((task) => task.id + '  ' + task.status + '  ' + task.title).join('\n'),
+            value: tasks.map(summarizeTask),
+          };
+        },
+      },
+      {
+        name: 'cascade_report',
+        description: '读取某个任务某条轨迹的 Markdown 决策报告；不传 roundId 取最近一条。',
+        parameters: {
+          type: 'object',
+          additionalProperties: false,
+          properties: { taskId: { type: 'string' }, roundId: { type: 'string' } },
+          required: ['taskId'],
+        },
+        execute: async (input, context) => {
+          const entry = contextFor(resolveWorkspace(context?.agent ?? null, config));
+          const task = await entry.store.readTask(String(input?.taskId ?? ''));
+          if (!task) return { text: '找不到该任务', value: null };
+          const roundId = String(input?.roundId ?? task.latestRoundId ?? '');
+          if (!roundId) return { text: '该任务还没有轨迹', value: null };
+          const snapshot = await entry.store.readSnapshot(task.id, roundId);
+          if (!snapshot) return { text: '读不到轨迹快照', value: null };
+          const text = await entry.engine.report(task, roundId, {
+            scenarioName: SCENARIOS[task.scenarioId]?.name,
+            skillName: SKILLS[task.skillId]?.name,
+          });
+          return { text, value: { taskId: task.id, roundId } };
+        },
+      },
+      {
+        name: 'cascade_ask',
+        description: '对某条轨迹提问：为什么某条异议被采纳或驳回、某个节点为何 PASS / DISAGREE、某项指标怎么算。只引用已落盘记录，不请求模型。',
+        parameters: {
+          type: 'object',
+          additionalProperties: false,
+          properties: {
+            taskId: { type: 'string' },
+            roundId: { type: 'string' },
+            question: { type: 'string' },
+          },
+          required: ['taskId', 'question'],
+        },
+        execute: async (input, context) => {
+          const entry = contextFor(resolveWorkspace(context?.agent ?? null, config));
+          const task = await entry.store.readTask(String(input?.taskId ?? ''));
+          if (!task) return { text: '找不到该任务', value: null };
+          const roundId = String(input?.roundId ?? task.latestRoundId ?? '');
+          const snapshot = await entry.store.readSnapshot(task.id, roundId);
+          if (!snapshot) return { text: '读不到轨迹快照', value: null };
+          const answer = answerTraceQuestion(snapshot, String(input?.question ?? ''));
+          return {
+            text: answer ? answer.text : '本局记录里找不到能回答这个问题的内容。',
+            value: answer ? { answer: answer.text, citations: answer.citations } : null,
+          };
+        },
+      },
+      {
+        name: 'cascade_eval',
+        description: '跑定量对照评测：单模型直出 / 无技能串联 / 预设技能加盲审，加全量上下文消融，输出四项比率。',
+        parameters: {
+          type: 'object',
+          additionalProperties: false,
+          properties: {
+            caseIds: { type: 'array', items: { type: 'string' }, description: '用例 id，留空跑全部 16 个' },
+            groups: { type: 'array', items: { type: 'string', enum: ['A', 'B', 'C'] }, description: '组别，默认三组' },
+            ablation: { type: 'boolean', description: '是否跑消融，默认 true' },
+          },
+          required: [],
+        },
+        execute: async (input, context) => {
+          const workspace = resolveWorkspace(context?.agent ?? null, config);
+          const harness = createEvalHarness({
+            workspace,
+            config: { channel: config.channel ?? 'auto', relayBaseUrl: config.relayBaseUrl, relayApiKey: config.relayApiKey },
+            ctx,
+          });
+          const result = await harness.run({
+            caseIds: Array.isArray(input?.caseIds) ? input.caseIds : undefined,
+            groups: Array.isArray(input?.groups) ? input.groups : undefined,
+            ablation: input?.ablation !== false,
+          });
+          return {
+            text: result.report,
+            value: { runId: result.runId, groups: result.groups, reportPath: result.reportPath },
+          };
+        },
+      },
+    ];
+    for (const definition of definitions) {
+      try {
+        const dispose = tools.register(definition);
+        if (typeof dispose === 'function') disposers.push(dispose);
+      } catch (error) {
+        log.warn({ event: 'cascade.tool.failed', name: definition.name, message: String(error?.message ?? error) });
+      }
+    }
+  }
+
+  // ---- 面板 ----
+  function mountPanel(webServer) {
+    if (!webServer || typeof webServer.register !== 'function') return false;
+    const entry = contextFor(resolveWorkspace(null, config));
+    const handler = createCascadeHandler({
+      store: entry.store,
+      engine: entry.engine,
+      channel: entry.mode,
+      verifier,
+      basePath: MOUNT_PATH,
+      version: VERSION,
+    });
+    try {
+      const dispose = webServer.register({ kind: 'prefix', path: MOUNT_PATH, handler });
+      if (typeof dispose === 'function') disposers.push(dispose);
+    } catch (error) {
+      log.warn({ event: 'cascade.panel.mount-failed', message: String(error?.message ?? error) });
+      return false;
+    }
+    try {
+      const dispose = webServer.register({
+        kind: 'exact',
+        path: PANEL_ROUTE,
+        handler: (req, res) => {
+          const body = JSON.stringify({ url: MOUNT_PATH + '/panel/', sameOrigin: true, standalone: panelUrl, version: VERSION, channel: entry.mode });
+          res.writeHead(200, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' });
+          res.end(body);
+        },
+      });
+      if (typeof dispose === 'function') disposers.push(dispose);
+    } catch (error) {
+      log.warn({ event: 'cascade.panel.route-failed', message: String(error?.message ?? error) });
+    }
+    panelMounted = true;
+    log.info({ event: 'cascade.panel.mounted', path: MOUNT_PATH + '/panel' });
+    return true;
+  }
+
+  /** 没有宿主 web server 时自己开端口，供独立运行兜底。 */
+  async function startStandalonePanel() {
+    if (config.panel === false || panelMounted || panelUrl) return;
+    try {
+      const entry = contextFor(resolveWorkspace(null, config));
+      const handler = createCascadeHandler({
+        store: entry.store,
+        engine: entry.engine,
+        channel: entry.mode,
+        verifier,
+        basePath: '',
+        version: VERSION,
+      });
+      const server = createServer((req, res) => handler.handle(req, res));
+      const port = await new Promise((resolve, reject) => {
+        const start = Number(config.panelPort) || 57510;
+        const onError = (error) => {
+          if (error.code === 'EADDRINUSE' && start < 57570) {
+            server.listen(start + 1, '127.0.0.1');
+            return;
+          }
+          reject(error);
+        };
+        server.on('error', onError);
+        server.listen(start, '127.0.0.1', () => resolve(server.address().port));
+      });
+      panelServer = { server, port };
+      panelUrl = 'http://127.0.0.1:' + port + '/panel/';
+      log.info({ event: 'cascade.panel.standalone', url: panelUrl });
+    } catch (error) {
+      log.warn({ event: 'cascade.panel.failed', message: String(error?.message ?? error) });
+    }
+  }
+
+  function registerPanel() {
+    if (config.route === false) return;
+    if (typeof ctx?.inject === 'function') {
+      try {
+        ctx.inject(['webServer'], (child) => {
+          const webServer = child?.webServer ?? (typeof child?.get === 'function' ? child.get('webServer') : undefined);
+          mountPanel(webServer);
+        });
+      } catch {
+        // 注入不可用退回一次性查询
+      }
+    }
+    if (!panelMounted) mountPanel(readService(ctx, 'webServer'));
+    if (panelMounted) return;
+    const grace = Number(config.standaloneGraceMs ?? 1500);
+    const timer = setTimeout(() => {
+      void startStandalonePanel();
+    }, Number.isFinite(grace) && grace >= 0 ? grace : 1500);
+    timer.unref?.();
+    disposers.push(() => clearTimeout(timer));
+  }
+
+  return {
+    version: VERSION,
+    verifier,
+    get panelUrl() {
+      return panelUrl;
+    },
+    get mounted() {
+      return panelMounted;
+    },
+    contextFor,
+    runOne,
+    async activate() {
+      registerCommands();
+      registerTools();
+      registerPanel();
+      return () => {
+        for (const dispose of disposers.splice(0)) {
+          try {
+            if (typeof dispose === 'function') dispose();
+          } catch {
+            // 卸载失败不影响其余清理
+          }
+        }
+        try {
+          panelServer?.server?.closeAllConnections?.();
+          panelServer?.server?.close?.();
+        } catch {
+          // 面板停止失败忽略
+        }
+      };
+    },
+    /** 测试用：直接拿离线模拟通道的端口。 */
+    simPort() {
+      return createSimPort({ annotations: toAnnotations(), skillOn: true });
+    },
+    statuses: { NODE_STATUS, TASK_STATUS },
+    mountPath: MOUNT_PATH,
+    storageRoot: join(resolveWorkspace(null, config), config.storageRoot || '.cascade'),
+  };
+}
