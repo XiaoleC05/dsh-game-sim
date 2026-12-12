@@ -19,7 +19,7 @@ import {
 } from './shared/constants.js';
 import { createBudget, estimateTokens } from './gateway/index.js';
 import { newRoundId } from './store.js';
-import { resolveSkill } from './skills.js';
+import { BLANK_SKILL, resolveSkill } from './skills.js';
 import { computeMetrics, estimateSkippedTokens } from './metrics.js';
 import { applyFixPass, buildEvidence, buildTree, openIssues } from './evidence.js';
 import { buildDiffs } from './diff.js';
@@ -105,6 +105,8 @@ export function createEngine(options = {}) {
   }
 
   function skillOf(task) {
+    // 评测第 2 组显式关闭技能：只保留输出格式，不加载三条标准与判定阈值。
+    if (task.limits?.skillEnabled === false) return BLANK_SKILL;
     return resolveSkill(task.skillId, task.skillOverride);
   }
 
@@ -314,6 +316,7 @@ export function createEngine(options = {}) {
             nodeId: queueNode.nodeId,
             position: order,
             total: queue.length,
+            fullContext: Boolean(task.limits?.fullContext),
           });
 
       const run = await execNode({
@@ -385,6 +388,7 @@ export function createEngine(options = {}) {
                 corePlan: corePlanOf(state.nodes.find((run) => run.role === NODE_ROLE.PROPOSER)),
                 priorRuns: reviewerRuns(),
                 nodeId: judgeNode.nodeId,
+                fullContext: Boolean(task.limits?.fullContext),
               }),
               budget,
               signal: input.signal,

@@ -49,6 +49,17 @@ export function summarizeDisputes(reviewRuns) {
 }
 
 function disputesBlock(reviewRuns, opts = {}) {
+  // 消融用：全量上下文传递时把前序正文原样附上，而不是只给异议摘要。
+  if (opts.full) {
+    const rows = [];
+    for (const run of reviewRuns) {
+      const body = String(run.envelope?.body ?? run.cleaned ?? '').trim();
+      if (!body) continue;
+      rows.push('[' + run.nodeId + '] ' + body);
+    }
+    if (rows.length === 0) return MARK.DISPUTES_OPEN + '\n（本节点之前没有前序材料）\n' + MARK.DISPUTES_CLOSE;
+    return MARK.DISPUTES_OPEN + '\n全量上下文（前序节点完整正文）：\n' + rows.join('\n\n') + '\n' + MARK.DISPUTES_CLOSE;
+  }
   const text = summarizeDisputes(reviewRuns);
   if (!text) return MARK.DISPUTES_OPEN + '\n（本节点之前没有异议）\n' + MARK.DISPUTES_CLOSE;
   const label = opts.all ? '全部异议摘要' : '前序异议摘要（已通过节点的正文不重复附上）';
@@ -81,10 +92,10 @@ export function buildProposerPrompt({ task, skill }) {
 
 /**
  * 审查者提示。
- * @param {{task: object, skill: object, corePlan: string, priorRuns: object[], nodeId: string, position: number, total: number}} input
+ * @param {{task: object, skill: object, corePlan: string, priorRuns: object[], nodeId: string, position: number, total: number, fullContext?: boolean}} input
  */
 export function buildReviewerPrompt(input) {
-  const { task, skill, corePlan, priorRuns, nodeId, position, total } = input;
+  const { task, skill, corePlan, priorRuns, nodeId, position, total, fullContext } = input;
   const rows = [
     '[[ROLE:REVIEW]]',
     '你是级联推演的第 ' + position + ' 位审查者（' + nodeId + '，队列共 ' + total + ' 个节点）。',
@@ -99,7 +110,7 @@ export function buildReviewerPrompt(input) {
     corePlan || '（提案者没有给出可引用的方案正文）',
     MARK.PLAN_CLOSE,
     '',
-    disputesBlock(priorRuns, { all: false }),
+    disputesBlock(priorRuns, { all: false, full: Boolean(fullContext) }),
     '',
     FORMAT_RULES,
   ];
@@ -108,7 +119,7 @@ export function buildReviewerPrompt(input) {
 
 /** 终局裁决提示。 */
 export function buildJudgePrompt(input) {
-  const { task, skill, corePlan, priorRuns, nodeId } = input;
+  const { task, skill, corePlan, priorRuns, nodeId, fullContext } = input;
   const rows = [
     '[[ROLE:JUDGE]]',
     '你是级联推演的 ' + nodeId + '，终局裁决者。',
@@ -123,7 +134,7 @@ export function buildJudgePrompt(input) {
     corePlan || '（提案者没有给出可引用的方案正文）',
     MARK.PLAN_CLOSE,
     '',
-    disputesBlock(priorRuns, { all: true }),
+    disputesBlock(priorRuns, { all: true, full: Boolean(fullContext) }),
     '',
     '要求：',
     '1. 每一条异议都要在正文里写清采纳还是驳回，并给出理由；',

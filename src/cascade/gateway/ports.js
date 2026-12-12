@@ -221,13 +221,15 @@ export function createSimPort(options = {}) {
     const { question, hit } = annotate(prompt);
     const plan = sliceBetween(prompt, MARK.PLAN_OPEN, MARK.PLAN_CLOSE);
     const disputes = sliceBetween(prompt, MARK.DISPUTES_OPEN, MARK.DISPUTES_CLOSE);
-    const claims = (hit?.claims ?? []).filter((item) => !disputes.includes(item.text));
+    const hadDispute = Boolean(disputes) && !disputes.includes('（本节点之前没有异议）');
+    // 加载技能并在裁决里处理过异议时，不再保留无依据的说法；不开技能时原样保留。
+    const claims = skillOn ? [] : (hit?.claims ?? []);
     const title = question.split('\n')[0].slice(0, 40) || '议题';
     const rows = [
       '终局定稿：' + title + ' 采用收敛后的方案。',
       plan ? '方案要点：' + plan.split('\n').filter(Boolean).slice(0, 4).join(' / ') : '方案要点：沿用初始提案。',
     ];
-    if (disputes && !disputes.includes('（本节点之前没有异议）')) {
+    if (hadDispute) {
       const items = disputes
         .split('\n')
         .map((line) => line.replace(/^[-*]\s*/, '').trim())
@@ -244,9 +246,11 @@ export function createSimPort(options = {}) {
   function single(prompt) {
     const { question, hit } = annotate(prompt);
     const claims = hit?.claims ?? [];
+    const defects = (hit?.defects ?? []).slice(0, 1);
     const title = question.split('\n')[0].slice(0, 40) || '议题';
     const rows = ['直接给出方案：' + title, '1. 路线：按最短路径落地；', '2. 结论：可以执行。'];
-    if (claims.length > 0) rows.push('3. 依据：' + claims.map((item) => item.text).join('；'));
+    if (defects.length > 0) rows.push('3. 已考虑：' + defects.map((item) => item.hint ?? item.keyword).join('；'));
+    if (claims.length > 0) rows.push('4. 依据：' + claims.map((item) => item.text).join('；'));
     return JSON.stringify({ status: 'PASS', issues: [], body: rows.join('\n') });
   }
 

@@ -94,6 +94,23 @@ export const SKILLS = Object.freeze({
 
 export const SKILL_IDS = Object.freeze(Object.keys(SKILLS));
 
+/**
+ * 空技能：评测第 2 组（无 Review Skill 的串联审查）用它。
+ * 只保留输出格式约束，三条标准与审查维度都不加载。
+ */
+export const BLANK_SKILL = Object.freeze({
+  id: 'blank',
+  name: '无技能',
+  scenarioId: null,
+  description: '不加载任何预设 Review Skill，仅保留输出格式约束。',
+  standards: Object.freeze([]),
+  dimensions: Object.freeze([]),
+  thresholds: { minRisks: 0, maxRisks: 0, disagreeWhen: '自行判断' },
+  instruction: '直接审查方案，按自己的标准给出结论。',
+  prompt: null,
+  customized: false,
+});
+
 export function isKnownSkillId(id) {
   return typeof id === 'string' && Object.prototype.hasOwnProperty.call(SKILLS, id);
 }
@@ -142,6 +159,10 @@ export function resolveSkill(skillId, override = null) {
 
 /** 审查提示的技能段：标准 + 维度 + 阈值 + 硬性输出格式。 */
 export function describeSkill(skill) {
+  if (!skill.standards || skill.standards.length === 0) {
+    // 评测第 2 组：不加载预设技能，只保留输出格式。
+    return ['本组不加载预设 Review Skill，按你自己的标准审查。', skill.instruction].filter(Boolean).join('\n');
+  }
   const rows = [
     '三条硬性标准：',
     ...skill.standards.map((line) => '- ' + line),

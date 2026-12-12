@@ -67,7 +67,7 @@ export function buildTask(input = {}, options = {}) {
         fallbackModelId: null,
       }));
   const queue = normalizeQueue(queueInput);
-  const verdict = validateQueue(queue);
+  const verdict = validateQueue(queue, { allowSingle: Boolean(options.allowSingle) });
   if (!verdict.ok) return { ok: false, message: verdict.message };
 
   const owner = input.owner ?? options.owner ?? { id: 'local', name: '本机用户' };
@@ -77,6 +77,9 @@ export function buildTask(input = {}, options = {}) {
     tokenLimit: clampNumber(input?.limits?.tokenLimit, LIMITS.DEFAULT_TOKEN_LIMIT, 100, 10_000_000),
     maxRerun: clampNumber(input?.limits?.maxRerun, LIMITS.MAX_RERUN, 0, 3),
     blind: input?.limits?.blind === false ? false : true,
+    // 评测专用开关：skillEnabled=false 走无技能串联，fullContext=true 走全量上下文消融。
+    skillEnabled: input?.limits?.skillEnabled === false ? false : true,
+    fullContext: input?.limits?.fullContext === true,
   };
 
   const task = {
