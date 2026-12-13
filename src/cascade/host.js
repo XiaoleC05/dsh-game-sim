@@ -473,7 +473,9 @@ export function createCascadeHostPlugin(ctx, config = {}) {
       version: VERSION,
     });
     try {
-      const dispose = webServer.register({ kind: 'prefix', path: MOUNT_PATH, handler });
+      // 桌面版走 dsh-app:// 自定义协议，请求不带认证 peer；DSH 自己的客户端资源路由也
+      // 声明 anonymous，否则 WebRoute 默认 required 会让每次请求被 503 拒掉，iframe 空白。
+      const dispose = webServer.register({ kind: 'prefix', path: MOUNT_PATH, auth: 'anonymous', handler });
       if (typeof dispose === 'function') disposers.push(dispose);
     } catch (error) {
       log.warn({ event: 'cascade.panel.mount-failed', message: String(error?.message ?? error) });
@@ -483,6 +485,7 @@ export function createCascadeHostPlugin(ctx, config = {}) {
       const dispose = webServer.register({
         kind: 'exact',
         path: PANEL_ROUTE,
+        auth: 'anonymous',
         handler: (req, res) => {
           const body = JSON.stringify({ url: MOUNT_PATH + '/panel/', sameOrigin: true, standalone: panelUrl, version: VERSION, channel: entry.mode });
           res.writeHead(200, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' });

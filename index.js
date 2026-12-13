@@ -15,6 +15,21 @@ function warn(ctx, event, error) {
 }
 
 /**
+ * 读出协同推演配置。
+ * 两种写法都认：全部平铺在 plugin config 里，或者收在 cascade: 之下。
+ * cascade: false 表示整体关闭。
+ * @param {object} settings 插件行配置
+ * @returns {object|null} 配置对象，关闭时为 null
+ */
+function cascadeConfig(settings) {
+  const nested = settings.cascade;
+  if (nested === false) return null;
+  if (nested !== null && typeof nested === 'object') return nested;
+  const { cascade: _ignored, ...flat } = settings;
+  return flat;
+}
+
+/**
  * Cordis 插件入口。
  * 配置写成 cascade: false 可整体关掉，此时插件只占位不加载任何东西。
  * @param {object} ctx Cordis 上下文
@@ -22,15 +37,14 @@ function warn(ctx, event, error) {
  */
 export function apply(ctx, config) {
   if (ctx === null || typeof ctx !== 'object') return undefined;
-  const settings = config ?? {};
-  const cascadeSettings = settings.cascade === false ? null : settings.cascade && typeof settings.cascade === 'object' ? settings.cascade : {};
+  const cascadeSettings = cascadeConfig(config ?? {});
 
   const disposes = [];
   if (cascadeSettings) {
     // 构造期与激活期抛错都不能冒到 Cordis，link 安装下会连累整个 profile。
     try {
       const plugin = createCascadeHostPlugin(ctx, {
-        workspace: cascadeSettings.workspace || settings.workspace,
+        workspace: cascadeSettings.workspace || '',
         channel: cascadeSettings.channel ?? 'auto',
         defaultProvider: cascadeSettings.defaultProvider || '',
         relayBaseUrl: cascadeSettings.relayBaseUrl,

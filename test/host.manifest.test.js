@@ -75,3 +75,21 @@ test('host 入口只做转交，真正的接线在 src/cascade/host.js', async (
   assert.doesNotMatch(entry, /from\s+['"]@deepseek-ai/);
   assert.equal(/dshHost|gamesim/.test(entry), false, '博弈推演入口应已移除');
 });
+
+test('入口两种配置写法都认，都不许读到未定义变量', async () => {
+  const mod = await import(new URL('../index.js', import.meta.url).href + '?v=' + Date.now());
+  const warnings = [];
+  const seen = [];
+  const ctx = {
+    logger: { warn: (payload) => warnings.push(payload), info: () => {} },
+    get: () => undefined,
+    effect: () => {},
+  };
+  // 平铺配置是 patch 现在的写法；嵌套是旧写法；false 表示关闭。三者都不该抛错。
+  assert.doesNotThrow(() => mod.apply(ctx, { workspace: 'W', channel: 'sim', panel: false, route: false }));
+  assert.doesNotThrow(() => mod.apply(ctx, { cascade: { channel: 'sim', panel: false, route: false } }));
+  assert.doesNotThrow(() => mod.apply(ctx, { cascade: false }));
+  await new Promise((resolve) => setTimeout(resolve, 120));
+  assert.deepEqual(warnings.map((item) => item.event), [], '入口不该产生构造或激活警告');
+  assert.ok(Array.isArray(seen));
+});

@@ -73,6 +73,11 @@ test('host: 注册命令、工具与两条面板路由', async () => {
   const exact = routes.find((route) => route.path === PANEL_ROUTE);
   assert.ok(exact, '应挂载 /cascade/panel-url');
   assert.equal(exact.kind, 'exact');
+  // 桌面版 iframe 走 dsh-app:// 协议，请求不带 peer。保留默认的 required 会被 webserver
+  // 判 503，面板就是一片空白，所以两条路由都必须显式声明 anonymous。
+  for (const route of [prefix, exact]) {
+    assert.equal(route.auth, 'anonymous', route.path + ' 必须声明 auth: anonymous，否则桌面版 503');
+  }
 
   // panel-url 返回同源相对路径
   const res = {
