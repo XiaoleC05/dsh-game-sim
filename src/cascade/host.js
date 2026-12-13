@@ -460,7 +460,7 @@ export function createCascadeHostPlugin(ctx, config = {}) {
   function mountPanel(webServer) {
     if (!webServer || typeof webServer.register !== 'function') return false;
     const entry = contextFor(resolveWorkspace(null, config));
-    const handler = createCascadeHandler({
+    const api = createCascadeHandler({
       store: entry.store,
       engine: entry.engine,
       channel: entry.mode,
@@ -472,6 +472,9 @@ export function createCascadeHostPlugin(ctx, config = {}) {
       basePath: MOUNT_PATH,
       version: VERSION,
     });
+    // DSH 的 webserver 直接执行 handler(req, res, peer)，传 {handle} 对象会当场抛
+    // TypeError 并被兜底成 400 空响应，页签里就是一片空白。这里必须给裸函数。
+    const handler = (req, res) => api.handle(req, res);
     try {
       // 桌面版走 dsh-app:// 自定义协议，请求不带认证 peer；DSH 自己的客户端资源路由也
       // 声明 anonymous，否则 WebRoute 默认 required 会让每次请求被 503 拒掉，iframe 空白。

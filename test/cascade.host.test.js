@@ -67,9 +67,9 @@ test('host: 注册命令、工具与两条面板路由', async () => {
   const prefix = routes.find((route) => route.path === MOUNT_PATH);
   assert.ok(prefix, '应挂载 /cascade 前缀');
   assert.equal(prefix.kind, 'prefix');
-  // 宿主接受带 handle() 的处理器对象，也接受裸函数。
-  const callable = typeof prefix.handler === 'function' || typeof prefix.handler?.handle === 'function';
-  assert.ok(callable, '前缀处理器必须可调用');
+  // DSH 的 webserver 直接执行 handler(req, res, peer)，给 {handle} 对象会抛 TypeError，
+  // 被兜底成 400 空响应，页签一片空白。这里必须是能直接调用的裸函数。
+  assert.equal(typeof prefix.handler, 'function', '前缀处理器必须是函数，不能是 {handle} 对象');
   const exact = routes.find((route) => route.path === PANEL_ROUTE);
   assert.ok(exact, '应挂载 /cascade/panel-url');
   assert.equal(exact.kind, 'exact');
@@ -101,6 +101,38 @@ test('host: 注册命令、工具与两条面板路由', async () => {
   assert.equal(commands.length, 0, 'dispose 后命令注销');
   assert.equal(tools.length, 0, 'dispose 后工具注销');
   assert.equal(routes.length, 0, 'dispose 后路由注销');
+});
+
+test('host: 前缀处理器直连能返回面板 HTML，不会被兜底成 400', async () => {
+  const workspace = await mkdtemp(join(tmpdir(), 'cascade-host-panel-'));
+  const { ctx, routes } = fakeContext();
+  const plugin = createCascadeHostPlugin(ctx, { workspace, channel: 'sim', route: true, panel: false });
+  const dispose = await plugin.activate();
+  const prefix = routes.find((route) => route.path === MOUNT_PATH);
+
+  // 照 DSH webserver 的方式调用：直接 await handler(req, res, peer)，中间不做任何适配。
+  const chunks = [];
+  const res = {
+    headersSent: false,
+    status: 0,
+    writeHead(status) {
+      this.status = status;
+      this.headersSent = true;
+    },
+    end(body) {
+      if (body !== undefined) chunks.push(Buffer.from(body));
+    },
+    write(chunk) {
+      if (chunk !== undefined) chunks.push(Buffer.from(chunk));
+    },
+    on() {},
+  };
+  await prefix.handler({ method: 'GET', url: MOUNT_PATH + '/panel/', headers: {} }, res);
+  assert.equal(res.status, 200, '面板首页必须 200；400 说明处理器抛错被兜底了');
+  const html = Buffer.concat(chunks).toString('utf8');
+  assert.match(html, /多模型协同推演控制台/);
+
+  await dispose();
 });
 
 test('host: /cascade 命令跑一局并写出报告', async () => {
