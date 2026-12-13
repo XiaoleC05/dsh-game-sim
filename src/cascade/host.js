@@ -458,6 +458,9 @@ export function createCascadeHostPlugin(ctx, config = {}) {
 
   // ---- 面板 ----
   function mountPanel(webServer) {
+    // ctx.inject 的回调与下面那次直接查询都会走到这里，重复注册会让 webserver 报
+    // duplicate prefix route，先挂上的那份才是有效的，直接认领。
+    if (panelMounted) return true;
     if (!webServer || typeof webServer.register !== 'function') return false;
     const entry = contextFor(resolveWorkspace(null, config));
     const api = createCascadeHandler({
