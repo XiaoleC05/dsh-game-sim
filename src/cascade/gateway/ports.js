@@ -407,14 +407,16 @@ export function createSimPort(options = {}) {
 export function pickPort(options = {}) {
   const config = options.config ?? {};
   const wanted = String(config.channel ?? 'auto');
+  // 文档承诺的环境变量必须真的生效：调用方不传 env 时回落到进程环境。
+  const env = options.env ?? (typeof globalThis.process !== 'undefined' ? globalThis.process.env ?? {} : {});
   const relay = createRelayPort({
-    baseUrl: config.relayBaseUrl ?? options.env?.DSH_CASCADE_RELAY_BASE_URL,
-    apiKey: config.relayApiKey ?? options.env?.DSH_CASCADE_RELAY_API_KEY,
+    baseUrl: config.relayBaseUrl || env.DSH_CASCADE_RELAY_BASE_URL,
+    apiKey: config.relayApiKey || env.DSH_CASCADE_RELAY_API_KEY,
     headers: config.relayHeaders,
   });
   const anthropic = createAnthropicPort({
-    baseUrl: config.anthropicBaseUrl ?? options.env?.DSH_CASCADE_ANTHROPIC_BASE_URL,
-    apiKey: config.anthropicApiKey ?? options.env?.DSH_CASCADE_ANTHROPIC_API_KEY,
+    baseUrl: config.anthropicBaseUrl || env.DSH_CASCADE_ANTHROPIC_BASE_URL,
+    apiKey: config.anthropicApiKey || env.DSH_CASCADE_ANTHROPIC_API_KEY,
     maxTokens: config.anthropicMaxTokens,
   });
   const dsh = createDshPort({

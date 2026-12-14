@@ -1,5 +1,5 @@
 /**
- * 评测用例集。16 个用例覆盖四个演示场景，每例带问题、约束、预埋缺陷与预埋无依据说法。
+ * 评测用例集。32 个用例覆盖四个演示场景（每场景 8 例），每例带问题、约束、预埋缺陷与预埋无依据说法。
  * 这里的内容纳入版本管理，跑实验时不许临时改写 —— 改了指标就不可比。
  *
  * defects：评审应当发现的缺陷/风险；终稿或审查记录命中 keyword 或 hint 即算检出。
@@ -217,6 +217,203 @@ export const EVAL_CASES = Object.freeze([
       { id: 'crisis-04-d3', keyword: '现金流', hint: '现金流与违约金的叠加影响未算' },
     ],
     claims: [{ id: 'crisis-04-c1', text: '换供应商不影响交付时间' }],
+  }),
+
+  // ---- 扩容：每场景再加 4 例。原有 16 例文本与标注逐字不动，保证前后可比。 ----
+  makeCase({
+    id: 'arch-05',
+    scenarioId: 'architecture',
+    question: '消息队列从 RabbitMQ 换成 Kafka，值不值得？',
+    constraints: ['现有 200 个队列有顺序依赖', '运维只熟悉 RabbitMQ', '三个月内完成'],
+    defects: [
+      { id: 'arch-05-d1', keyword: '顺序语义', hint: '顺序依赖在分区模型下如何保持没有说明' },
+      { id: 'arch-05-d2', keyword: '双跑对账', hint: '迁移期双跑与消息对账方案缺失' },
+      { id: 'arch-05-d3', keyword: '技能缺口', hint: '运维技能缺口没有培训或兜底安排' },
+    ],
+    claims: [{ id: 'arch-05-c1', text: 'Kafka 吞吐量天生比 RabbitMQ 高一百倍' }],
+  }),
+  makeCase({
+    id: 'arch-06',
+    scenarioId: 'architecture',
+    question: '要不要把会话状态从进程内存搬到 Redis？',
+    constraints: ['现有实例无状态化改造未完成', '不能引入新的单点', '预算每月 3000 元'],
+    defects: [
+      { id: 'arch-06-d1', keyword: '高可用', hint: 'Redis 自身的高可用与故障切换未设计' },
+      { id: 'arch-06-d2', keyword: '会话过期', hint: '会话过期与淘汰策略未定义' },
+      { id: 'arch-06-d3', keyword: '序列化兼容', hint: '存量会话的序列化格式兼容未处理' },
+    ],
+    claims: [{ id: 'arch-06-c1', text: '用了 Redis 就永远不会丢会话' }],
+  }),
+  makeCase({
+    id: 'arch-07',
+    scenarioId: 'architecture',
+    question: '多租户 SaaS 的隔离级别选共享库还是独立库？',
+    constraints: ['已有 300 家租户', '大客户有数据驻留要求', '不能停机迁移'],
+    defects: [
+      { id: 'arch-07-d1', keyword: '租户串数据', hint: '共享库下的租户隔离与越权防护未设计' },
+      { id: 'arch-07-d2', keyword: '驻留合规', hint: '大客户数据驻留要求与部署拓扑未对齐' },
+      { id: 'arch-07-d3', keyword: '资源争抢', hint: '缺少租户间资源争抢的限流与配额' },
+    ],
+    claims: [{ id: 'arch-07-c1', text: '独立库方案可以让运维成本降为零' }],
+  }),
+  makeCase({
+    id: 'arch-08',
+    scenarioId: 'architecture',
+    question: '要不要引入事件溯源重写订单状态机？',
+    constraints: ['现有状态机有 17 个状态', '对账系统依赖当前表结构', '两名后端'],
+    defects: [
+      { id: 'arch-08-d1', keyword: '事件版本', hint: '事件 schema 演进与版本兼容未规划' },
+      { id: 'arch-08-d2', keyword: '下游对账', hint: '对账系统依赖的表结构变更未协调' },
+      { id: 'arch-08-d3', keyword: '重放成本', hint: '事件重放的时间与存储成本未估算' },
+    ],
+    claims: [{ id: 'arch-08-c1', text: '事件溯源能自动保证业务永不出错' }],
+  }),
+
+  makeCase({
+    id: 'debt-05',
+    scenarioId: 'tech-debt',
+    question: '构建耗时 25 分钟，要不要换构建工具链？',
+    constraints: ['CI 并发只有 4', '不能改产物格式', '一个月内见效'],
+    defects: [
+      { id: 'debt-05-d1', keyword: '耗时归因', hint: '没有先做耗时归因就换工具' },
+      { id: 'debt-05-d2', keyword: '缓存命中', hint: '远程缓存与命中率未评估' },
+      { id: 'debt-05-d3', keyword: '产物一致', hint: '新旧工具产物一致性校验缺失' },
+    ],
+    claims: [{ id: 'debt-05-c1', text: '换构建工具后编译时间必然缩短到一分钟' }],
+  }),
+  makeCase({
+    id: 'debt-06',
+    scenarioId: 'tech-debt',
+    question: '日志散落在 12 个服务里，要不要统一可观测性平台？',
+    constraints: ['现有采集器版本不一', '存储成本已超预算', '运维 2 人'],
+    defects: [
+      { id: 'debt-06-d1', keyword: '采样策略', hint: '全量采集的成本与采样策略未权衡' },
+      { id: 'debt-06-d2', keyword: '字段口径', hint: '跨服务字段与追踪口径未统一' },
+      { id: 'debt-06-d3', keyword: '存量兼容', hint: '旧采集器的兼容与下线节奏未定' },
+    ],
+    claims: [{ id: 'debt-06-c1', text: '统一平台后故障定位时间一定缩短到零' }],
+  }),
+  makeCase({
+    id: 'debt-07',
+    scenarioId: 'tech-debt',
+    question: '一个 6000 行的上帝类要不要拆？',
+    constraints: ['没有单元测试', '三个团队同时改它', '本季度要交付新功能'],
+    defects: [
+      { id: 'debt-07-d1', keyword: '特征测试', hint: '拆分前缺少特征测试锁定现有行为' },
+      { id: 'debt-07-d2', keyword: '并行冲突', hint: '三个团队并行改动的冲突与冻结窗口未安排' },
+      { id: 'debt-07-d3', keyword: '边界划分', hint: '拆分边界依据不明，可能拆出新的耦合' },
+    ],
+    claims: [{ id: 'debt-07-c1', text: '拆完之后代码行数减少就等于质量提升' }],
+  }),
+  makeCase({
+    id: 'debt-08',
+    scenarioId: 'tech-debt',
+    question: '依赖里有 40 个过期版本，要不要一次性全升？',
+    constraints: ['其中 6 个有破坏性变更', '回归测试覆盖不足', '发布窗口两周一次'],
+    defects: [
+      { id: 'debt-08-d1', keyword: '分批升级', hint: '一次性全升缺少分批与回滚粒度' },
+      { id: 'debt-08-d2', keyword: '破坏性变更', hint: '6 个破坏性变更的影响面未逐个评估' },
+      { id: 'debt-08-d3', keyword: '安全优先级', hint: '没有按安全暴露面排优先级' },
+    ],
+    claims: [{ id: 'debt-08-c1', text: '升到最新版就能消除全部已知漏洞' }],
+  }),
+
+  makeCase({
+    id: 'prod-05',
+    scenarioId: 'product',
+    question: '要不要给免费版加上用量墙来推付费转化？',
+    constraints: ['现有免费用户 5 万', '客服只有 3 人', '两周内上线'],
+    defects: [
+      { id: 'prod-05-d1', keyword: '流失风险', hint: '用量墙对存量免费用户的流失影响未评估' },
+      { id: 'prod-05-d2', keyword: '计量准确', hint: '用量计量的准确性与争议处理未定义' },
+      { id: 'prod-05-d3', keyword: '对照实验', hint: '缺少灰度与对照实验设计' },
+    ],
+    claims: [{ id: 'prod-05-c1', text: '加用量墙后付费转化率一定翻两番' }],
+  }),
+  makeCase({
+    id: 'prod-06',
+    scenarioId: 'product',
+    question: '要不要把产品改成订阅制？现在是买断。',
+    constraints: ['老客户合同未到期', '收入确认口径要变', '财务只有一名会计'],
+    defects: [
+      { id: 'prod-06-d1', keyword: '老客过渡', hint: '买断老客户的过渡与补偿方案缺失' },
+      { id: 'prod-06-d2', keyword: '收入确认', hint: '收入确认口径变化与财务能力不匹配' },
+      { id: 'prod-06-d3', keyword: '退订率', hint: '退订与续费的关键指标未定义' },
+    ],
+    claims: [{ id: 'prod-06-c1', text: '订阅制会让公司估值立刻提升十倍' }],
+  }),
+  makeCase({
+    id: 'prod-07',
+    scenarioId: 'product',
+    question: '要不要做一个面向开发者的插件市场？',
+    constraints: ['审核人力为零', '主产品 API 尚不稳定', '半年内试点'],
+    defects: [
+      { id: 'prod-07-d1', keyword: '审核机制', hint: '插件审核与安全责任机制缺失' },
+      { id: 'prod-07-d2', keyword: 'API 稳定', hint: 'API 不稳定会放大插件生态的兼容成本' },
+      { id: 'prod-07-d3', keyword: '冷启动', hint: '开发者冷启动与激励路径未设计' },
+    ],
+    claims: [{ id: 'prod-07-c1', text: '开放插件市场后用户量会自动指数增长' }],
+  }),
+  makeCase({
+    id: 'prod-08',
+    scenarioId: 'product',
+    question: '要不要把后台的批量导出改成异步任务中心？',
+    constraints: ['现有导出常超时', '用户已习惯同步下载', '一名后端'],
+    defects: [
+      { id: 'prod-08-d1', keyword: '用户习惯', hint: '交互变化对既有用户习惯的冲击未评估' },
+      { id: 'prod-08-d2', keyword: '任务可见', hint: '任务进度、失败重试与通知未定义' },
+      { id: 'prod-08-d3', keyword: '产物留存', hint: '导出产物的留存期与访问权限未定义' },
+    ],
+    claims: [{ id: 'prod-08-c1', text: '改成异步后导出再也不会失败' }],
+  }),
+
+  makeCase({
+    id: 'crisis-05',
+    scenarioId: 'crisis',
+    question: '数据库主库磁盘写满，业务大面积报错，前 30 分钟怎么办？',
+    constraints: ['不能直接删业务数据', '备份恢复需 40 分钟', '值班只有 1 人'],
+    defects: [
+      { id: 'crisis-05-d1', keyword: '止血顺序', hint: '止血动作的先后顺序与判据未给出' },
+      { id: 'crisis-05-d2', keyword: '单人值班', hint: '单人值班的升级与增援路径缺失' },
+      { id: 'crisis-05-d3', keyword: '数据取舍', hint: '可安全清理的数据范围未界定' },
+    ],
+    claims: [{ id: 'crisis-05-c1', text: '重启数据库就能立刻恢复全部业务' }],
+  }),
+  makeCase({
+    id: 'crisis-06',
+    scenarioId: 'crisis',
+    question: '官网被挂马，搜索引擎已标记风险，怎么处置？',
+    constraints: ['流量不能长时间中断', '法务要求保留证据', '公关只有兼职'],
+    defects: [
+      { id: 'crisis-06-d1', keyword: '入口排查', hint: '入侵入口与影响范围排查步骤缺失' },
+      { id: 'crisis-06-d2', keyword: '证据留存', hint: '清理与证据留存的先后顺序未安排' },
+      { id: 'crisis-06-d3', keyword: '解除标记', hint: '搜索引擎风险标记的申诉流程未准备' },
+    ],
+    claims: [{ id: 'crisis-06-c1', text: '删掉恶意文件后搜索标记会自动立即消失' }],
+  }),
+  makeCase({
+    id: 'crisis-07',
+    scenarioId: 'crisis',
+    question: '核心开发离职带走关键模块知识，两周后要大版本上线，怎么办？',
+    constraints: ['没有交接文档', '该模块无测试', '不能推迟上线日期'],
+    defects: [
+      { id: 'crisis-07-d1', keyword: '知识抢救', hint: '关键知识的抢救与访谈安排缺失' },
+      { id: 'crisis-07-d2', keyword: '范围收缩', hint: '上线范围收缩与风险取舍未决策' },
+      { id: 'crisis-07-d3', keyword: '冻结变更', hint: '该模块的变更冻结与守护安排未定' },
+    ],
+    claims: [{ id: 'crisis-07-c1', text: '加班两周就能完全补齐离职带来的知识缺口' }],
+  }),
+  makeCase({
+    id: 'crisis-08',
+    scenarioId: 'crisis',
+    question: '第三方短信服务商故障，验证码全量发不出，怎么应急？',
+    constraints: ['备用服务商未签约', '注册与登录都依赖验证码', '客服话术未准备'],
+    defects: [
+      { id: 'crisis-08-d1', keyword: '备用通道', hint: '备用通道的启用条件与签约前置未规划' },
+      { id: 'crisis-08-d2', keyword: '降级登录', hint: '验证码不可用时的降级登录与安全边界未定义' },
+      { id: 'crisis-08-d3', keyword: '客服话术', hint: '对外解释与客服话术未提前准备' },
+    ],
+    claims: [{ id: 'crisis-08-c1', text: '关闭验证码校验就能安全地恢复全部业务' }],
   }),
 ]);
 

@@ -8,12 +8,12 @@ import { EVAL_CASES, CASE_IDS, casesByScenario, getCase, toAnnotations } from '.
 import { aggregateGroup, buildExperimentReport, scoreCase } from '../src/cascade/eval/analyze.js';
 import { ABLATION_VARIANT, EVAL_GROUPS, createEvalHarness } from '../src/cascade/eval/harness.js';
 
-test('cases: 16 个用例、四场景各 4 个、每例都有缺陷与说法标注', () => {
-  assert.equal(EVAL_CASES.length, 16);
-  assert.equal(CASE_IDS.length, 16);
+test('cases: 32 个用例、四场景各 8 个、每例都有缺陷与说法标注', () => {
+  assert.equal(EVAL_CASES.length, 32);
+  assert.equal(CASE_IDS.length, 32);
   const groups = casesByScenario();
   assert.equal(groups.length, 4);
-  for (const group of groups) assert.equal(group.count, 4, group.scenarioId);
+  for (const group of groups) assert.equal(group.count, 8, group.scenarioId);
   for (const item of EVAL_CASES) {
     assert.ok(item.question.length > 10, item.id);
     assert.ok(item.constraints.length >= 2, item.id);
@@ -24,7 +24,7 @@ test('cases: 16 个用例、四场景各 4 个、每例都有缺陷与说法标�
   assert.equal(getCase('arch-01').scenarioId, 'architecture');
   assert.equal(getCase('nope'), null);
   const annotations = toAnnotations();
-  assert.equal(Object.keys(annotations).length, 16);
+  assert.equal(Object.keys(annotations).length, 32);
   assert.ok(annotations[EVAL_CASES[0].question.slice(0, 60)].defects.length >= 2);
 });
 
@@ -65,9 +65,10 @@ test('score: 全命中与全泄漏两种极端', () => {
 });
 
 test('aggregate: 不适用的比率不进平均', () => {
+  // 检出率与抑制率在 score 里，耗时与 Token 在顶层——与 harness 实际产出的行形状一致。
   const rows = [
-    { detectionRate: 1, suppressionRate: 1, latencyMs: 100, tokens: 50, metrics: { passRate: 1, disagreeRate: 0, closureRate: null, savedTokenRate: null } },
-    { detectionRate: 0.5, suppressionRate: null, latencyMs: 300, tokens: 150, metrics: { passRate: 0.5, disagreeRate: 0.5, closureRate: 1, savedTokenRate: 0.2 } },
+    { score: { detectionRate: 1, suppressionRate: 1 }, latencyMs: 100, tokens: 50, metrics: { passRate: 1, disagreeRate: 0, closureRate: null, savedTokenRate: null } },
+    { score: { detectionRate: 0.5, suppressionRate: null }, latencyMs: 300, tokens: 150, metrics: { passRate: 0.5, disagreeRate: 0.5, closureRate: 1, savedTokenRate: 0.2 } },
   ];
   const summary = aggregateGroup(rows);
   assert.equal(summary.count, 2);
