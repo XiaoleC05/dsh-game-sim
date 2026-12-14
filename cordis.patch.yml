@@ -13,6 +13,9 @@
         # 中转站（OpenAI 兼容）。留空 = 未配置。
         relayBaseUrl: ''
         relayApiKey: ''
+        # Anthropic 原生 Messages API。留空 = 未配置；baseUrl 默认官方地址。
+        anthropicBaseUrl: ''
+        anthropicApiKey: ''
         # Token 警戒线与单节点时限（毫秒）。
         tokenLimit: 60000
         nodeTimeoutMs: 60000

@@ -185,6 +185,40 @@ export function queueFromPreset(presetId, options = {}) {
   return normalizeQueue(models.slice(0, length).map((modelId) => ({ modelId, fallbackModelId: null })));
 }
 
+/**
+ * 跨厂商挑 n 个不重复模型：先每家轮一个，再轮第二个。
+ * 评测对照组之间要避免同族模型互相点头，所以厂商分散优先于池内顺序。
+ * 池子不够时按顺序补齐，保证队列长度始终合法。
+ */
+export function pickCrossVendorQueue(pool, length = 4) {
+  const rows = (Array.isArray(pool) ? pool : []).filter((item) => item?.modelId);
+  const wanted = Math.min(LIMITS.MAX_QUEUE, Math.max(LIMITS.MIN_QUEUE, Number(length) || LIMITS.MIN_QUEUE));
+  const byVendor = new Map();
+  for (const item of rows) {
+    const vendor = String(item.vendor || vendorOf(item.modelId, rows));
+    if (!byVendor.has(vendor)) byVendor.set(vendor, []);
+    byVendor.get(vendor).push(String(item.modelId));
+  }
+  const picked = [];
+  for (let round = 0; picked.length < wanted; round += 1) {
+    let added = false;
+    for (const list of byVendor.values()) {
+      if (picked.length >= wanted) break;
+      const candidate = list[round];
+      if (candidate && !picked.includes(candidate)) {
+        picked.push(candidate);
+        added = true;
+      }
+    }
+    if (!added) break;
+  }
+  for (const item of rows) {
+    if (picked.length >= wanted) break;
+    if (!picked.includes(item.modelId)) picked.push(item.modelId);
+  }
+  return normalizeQueue(picked.slice(0, wanted).map((modelId) => ({ modelId, fallbackModelId: null })));
+}
+
 /** 队列视角的模型清单，面板和报告都用它，免得两处各算一遍。 */
 export function describeQueue(queue) {
   return (Array.isArray(queue) ? queue : []).map((item) => ({

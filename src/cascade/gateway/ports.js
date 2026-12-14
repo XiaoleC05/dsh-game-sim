@@ -77,6 +77,9 @@ export function createDshPort(options = {}) {
       });
       for await (const chunk of stream) {
         if (request.signal?.aborted) return;
+        // 宿主可能在 finish 或独立 chunk 上带 usage：先吐出去再收流。
+        const usage = chunk?.usage ?? chunk?.message?.usage;
+        if (usage) yield { usage };
         if (chunk?.type === 'finish') return;
         const text = chunkText(chunk);
         if (text) yield { delta: text };
@@ -107,6 +110,8 @@ export function createRelayPort(options = {}) {
           model: modelName(request.model),
           messages: (request.messages ?? []).map((message) => ({ role: message.role, content: String(message.content ?? '') })),
           stream: true,
+          // 不开这个选项，流式响应最后一个 chunk 就不带 usage，Token 只能估算。
+          stream_options: { include_usage: true },
           temperature: request.temperature ?? 0.3,
         }),
         signal: request.signal,
@@ -121,6 +126,7 @@ export function createRelayPort(options = {}) {
         const payload = await response.json();
         const text = payload?.choices?.[0]?.message?.content ?? '';
         if (text) yield { delta: String(text) };
+        if (payload?.usage) yield { usage: payload.usage };
         return;
       }
       const decoder = new TextDecoder();
@@ -138,6 +144,7 @@ export function createRelayPort(options = {}) {
                 const parsed = JSON.parse(payload);
                 const delta = parsed?.choices?.[0]?.delta?.content;
                 if (typeof delta === 'string' && delta) yield { delta };
+                if (parsed?.usage) yield { usage: parsed.usage };
               } catch {
                 // 心跳或半行，跳过
               }
@@ -145,6 +152,112 @@ export function createRelayPort(options = {}) {
           }
           index = buffer.indexOf('\n');
         }
+      }
+    },
+  };
+}
+
+/**
+ * Anthropic 原生 Messages API。与 OpenAI 兼容协议不同：
+ * 鉴权走 x-api-key + anthropic-version，文本在 content_block_delta.delta.text，
+ * usage 分散在 message_start（input）与 message_delta（output）两处，要自己合并。
+ */
+export function createAnthropicPort(options = {}) {
+  const baseUrl = String(options.baseUrl || 'https://api.anthropic.com').replace(/\/+$/, '');
+  const apiKey = String(options.apiKey ?? '');
+  const version = String(options.version || '2023-06-01');
+  const maxTokens = Number(options.maxTokens) > 0 ? Number(options.maxTokens) : 4096;
+  const fetchImpl = options.fetchImpl ?? globalThis.fetch;
+  const available = Boolean(apiKey && typeof fetchImpl === 'function');
+
+  return {
+    id: 'anthropic',
+    label: 'Anthropic 原生',
+    available,
+    baseUrl,
+    async *stream(request = {}) {
+      if (!available) throw new Error('anthropic 未配置 apiKey');
+      const response = await fetchImpl(baseUrl + '/v1/messages', {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          'x-api-key': apiKey,
+          'anthropic-version': version,
+        },
+        body: JSON.stringify({
+          model: modelName(request.model),
+          max_tokens: maxTokens,
+          stream: true,
+          temperature: request.temperature ?? 0.3,
+          messages: (request.messages ?? []).map((message) => ({
+            role: message.role === 'assistant' ? 'assistant' : 'user',
+            content: String(message.content ?? ''),
+          })),
+        }),
+        signal: request.signal,
+      });
+      if (!response.ok) {
+        const detail = await response.text().catch(() => '');
+        const error = new Error('anthropic ' + response.status + ' ' + detail.slice(0, 200));
+        error.status = response.status;
+        throw error;
+      }
+      if (!response.body) {
+        const payload = await response.json();
+        const text = (payload?.content ?? [])
+          .filter((block) => block?.type === 'text' && typeof block.text === 'string')
+          .map((block) => block.text)
+          .join('');
+        if (text) yield { delta: text };
+        if (payload?.usage) yield { usage: payload.usage };
+        return;
+      }
+      const decoder = new TextDecoder();
+      let buffer = '';
+      let inputTokens = null;
+      let outputTokens = null;
+      for await (const chunk of response.body) {
+        buffer += decoder.decode(chunk, { stream: true });
+        let index = buffer.indexOf('\n');
+        while (index >= 0) {
+          const line = buffer.slice(0, index).trim();
+          buffer = buffer.slice(index + 1);
+          if (line.startsWith('data:')) {
+            const raw = line.slice(5).trim();
+            if (raw && raw !== '[DONE]') {
+              let parsed = null;
+              try {
+                parsed = JSON.parse(raw);
+              } catch {
+                // 心跳或半行，跳过
+              }
+              if (parsed) {
+                const type = parsed.type;
+                if (type === 'content_block_delta') {
+                  const text = parsed?.delta?.text;
+                  if (typeof text === 'string' && text) yield { delta: text };
+                } else if (type === 'message_start') {
+                  const usage = parsed?.message?.usage;
+                  if (usage) {
+                    if (Number.isFinite(Number(usage.input_tokens))) inputTokens = Number(usage.input_tokens);
+                    if (Number.isFinite(Number(usage.output_tokens))) outputTokens = Number(usage.output_tokens);
+                  }
+                } else if (type === 'message_delta') {
+                  // output_tokens 是累计值，后到的覆盖先到的。
+                  if (Number.isFinite(Number(parsed?.usage?.output_tokens))) outputTokens = Number(parsed.usage.output_tokens);
+                } else if (type === 'error') {
+                  const error = new Error('anthropic ' + (parsed?.error?.message ?? '流内错误'));
+                  error.status = parsed?.error?.type === 'rate_limit_error' ? 429 : null;
+                  throw error;
+                }
+              }
+            }
+          }
+          index = buffer.indexOf('\n');
+        }
+      }
+      if (inputTokens !== null || outputTokens !== null) {
+        yield { usage: { input_tokens: inputTokens ?? 0, output_tokens: outputTokens ?? 0 } };
       }
     },
   };
@@ -288,7 +401,7 @@ export function createSimPort(options = {}) {
 }
 
 /**
- * 选通道。config.channel 显式指定优先，其次中转站，再次宿主，最后模拟。
+ * 选通道。config.channel 显式指定优先，其次中转站，再次 Anthropic 原生，再次宿主，最后模拟。
  * @returns {{ port: object, mode: string, reason: string }}
  */
 export function pickPort(options = {}) {
@@ -298,6 +411,11 @@ export function pickPort(options = {}) {
     baseUrl: config.relayBaseUrl ?? options.env?.DSH_CASCADE_RELAY_BASE_URL,
     apiKey: config.relayApiKey ?? options.env?.DSH_CASCADE_RELAY_API_KEY,
     headers: config.relayHeaders,
+  });
+  const anthropic = createAnthropicPort({
+    baseUrl: config.anthropicBaseUrl ?? options.env?.DSH_CASCADE_ANTHROPIC_BASE_URL,
+    apiKey: config.anthropicApiKey ?? options.env?.DSH_CASCADE_ANTHROPIC_API_KEY,
+    maxTokens: config.anthropicMaxTokens,
   });
   const dsh = createDshPort({
     ctx: options.ctx,
@@ -312,12 +430,18 @@ export function pickPort(options = {}) {
       ? { port: relay, mode: 'relay', reason: '配置指定中转站' }
       : { port: sim, mode: 'sim', reason: '中转站缺 baseUrl/apiKey，回落离线模拟' };
   }
+  if (wanted === 'anthropic') {
+    return anthropic.available
+      ? { port: anthropic, mode: 'anthropic', reason: '配置指定 Anthropic 原生协议' }
+      : { port: sim, mode: 'sim', reason: 'Anthropic 缺 apiKey，回落离线模拟' };
+  }
   if (wanted === 'dsh') {
     return dsh.available
       ? { port: dsh, mode: 'dsh', reason: '配置指定宿主模型' }
       : { port: sim, mode: 'sim', reason: '宿主没有 llm 服务，回落离线模拟' };
   }
   if (relay.available) return { port: relay, mode: 'relay', reason: '检测到中转站配置' };
+  if (anthropic.available) return { port: anthropic, mode: 'anthropic', reason: '检测到 Anthropic 原生 Key' };
   if (dsh.available) return { port: dsh, mode: 'dsh', reason: '使用宿主模型服务' };
   return { port: sim, mode: 'sim', reason: '没有可用远端通道，回落离线模拟' };
 }

@@ -67,3 +67,28 @@ export function estimateTokens(input) {
   }
   return Math.max(1, Math.round(cjk / 1.6 + other / 4));
 }
+
+/**
+ * 把各家 usage 归一成 {input,output,total}。
+ * OpenAI 用 prompt_tokens/completion_tokens，Anthropic 用 input_tokens/output_tokens。
+ * 认不出或全为 0 时返回 null，调用方据此回落估算并标 tokenSource。
+ */
+export function tokensFromUsage(usage) {
+  if (!usage || typeof usage !== 'object') return null;
+  const pick = (...values) => {
+    for (const value of values) {
+      const number = Number(value);
+      if (Number.isFinite(number)) return number;
+    }
+    return null;
+  };
+  const input = pick(usage.prompt_tokens, usage.input_tokens, usage.inputTokens);
+  const output = pick(usage.completion_tokens, usage.output_tokens, usage.outputTokens);
+  const total = pick(usage.total_tokens, usage.totalTokens);
+  if (input === null && output === null && total === null) return null;
+  const inputValue = Math.max(0, Math.round(input ?? 0));
+  const outputValue = Math.max(0, Math.round(output ?? 0));
+  const totalValue = Math.max(0, Math.round(total ?? inputValue + outputValue));
+  if (totalValue <= 0) return null;
+  return { input: inputValue, output: outputValue, total: totalValue };
+}

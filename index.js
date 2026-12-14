@@ -49,6 +49,8 @@ export function apply(ctx, config) {
         defaultProvider: cascadeSettings.defaultProvider || '',
         relayBaseUrl: cascadeSettings.relayBaseUrl,
         relayApiKey: cascadeSettings.relayApiKey,
+        anthropicBaseUrl: cascadeSettings.anthropicBaseUrl,
+        anthropicApiKey: cascadeSettings.anthropicApiKey,
         tokenLimit: cascadeSettings.tokenLimit,
         nodeTimeoutMs: cascadeSettings.nodeTimeoutMs,
         panel: cascadeSettings.panel,

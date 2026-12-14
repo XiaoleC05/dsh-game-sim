@@ -5,7 +5,7 @@
  */
 import { ERRORS, LIMITS } from '../shared/constants.js';
 import { parseEnvelope } from './envelope.js';
-import { estimateTokens } from './clean.js';
+import { estimateTokens, tokensFromUsage } from './clean.js';
 
 /** 把错误归一成 { code, message, httpStatus, retryable }。 */
 export function classifyError(error) {
@@ -56,6 +56,7 @@ export function createGateway(options = {}) {
 
   async function drain(stream, deadline, signal, onDelta) {
     const chunks = [];
+    let usage = null;
     const deadlineSignal = AbortSignal.timeout(Math.max(1, deadline - clock()));
     const composed = signal ? AbortSignal.any([signal, deadlineSignal]) : deadlineSignal;
     const iterator = stream[Symbol.asyncIterator]();
@@ -68,6 +69,8 @@ export function createGateway(options = {}) {
           }),
         ]);
         if (next.done) break;
+        // 通道除了吐字还可能吐 usage；后到的覆盖先到的（Anthropic 的 output 是累计值）。
+        if (next.value?.usage) usage = next.value.usage;
         const delta = typeof next.value === 'string' ? next.value : next.value?.delta;
         if (typeof delta === 'string' && delta) {
           chunks.push(delta);
@@ -87,7 +90,16 @@ export function createGateway(options = {}) {
         // 关闭失败忽略
       }
     }
-    return chunks.join('');
+    return { text: chunks.join(''), usage };
+  }
+
+  /** 实测 usage 优先，拿不到才估算；口径随结果一起上报，报告与面板要标出来。 */
+  function accounting(usage, promptText, outputText) {
+    const real = tokensFromUsage(usage);
+    if (real) return { tokens: real, tokenSource: 'usage' };
+    const input = estimateTokens(promptText);
+    const output = estimateTokens(outputText);
+    return { tokens: { input, output, total: input + output }, tokenSource: 'estimate' };
   }
 
   /**
@@ -101,11 +113,12 @@ export function createGateway(options = {}) {
     while (clock() < deadline) {
       const startedAt = clock();
       try {
-        const text = await drain(port.stream({ model: modelId, messages, signal }), deadline, signal, onDelta);
+        const drained = await drain(port.stream({ model: modelId, messages, signal }), deadline, signal, onDelta);
+        const text = drained.text;
         const parsed = parseEnvelope(text);
         const elapsed = clock() - startedAt;
         attempts.push({ attempt: attempts.length + 1, modelId, httpStatus: 200, error: null, ms: elapsed, label });
-        if (parsed.ok) return { ok: true, text, parsed, attempts };
+        if (parsed.ok) return { ok: true, text, parsed, attempts, usage: drained.usage };
         if (formatRetry < maxFormatRetry) {
           formatRetry += 1;
           continue;
@@ -115,6 +128,7 @@ export function createGateway(options = {}) {
           text,
           parsed,
           attempts,
+          usage: drained.usage,
           failure: { code: 'FORMAT', message: ERRORS.NODE_FORMAT, httpStatus: 200, retryable: false },
         };
       } catch (error) {
@@ -145,7 +159,7 @@ export function createGateway(options = {}) {
     async call(input) {
       const startedAt = clock();
       const attempts = [];
-      const tokenInput = estimateTokens(input.messages?.map((message) => message.content).join('\n'));
+      const promptText = input.messages?.map((message) => message.content).join('\n') ?? '';
 
       const primary = await attemptModel({
         modelId: input.modelId,
@@ -157,7 +171,7 @@ export function createGateway(options = {}) {
       });
       attempts.push(...primary.attempts);
       if (primary.ok) {
-        const output = estimateTokens(primary.text);
+        const billed = accounting(primary.usage, promptText, primary.text);
         return {
           ok: true,
           raw: primary.text,
@@ -165,7 +179,8 @@ export function createGateway(options = {}) {
           envelope: primary.parsed.envelope,
           strategy: primary.parsed.strategy,
           usedModelId: input.modelId,
-          tokens: { input: tokenInput, output, total: tokenInput + output },
+          tokens: billed.tokens,
+          tokenSource: billed.tokenSource,
           latencyMs: clock() - startedAt,
           attempts,
           failure: null,
@@ -184,7 +199,7 @@ export function createGateway(options = {}) {
         });
         attempts.push(...fallback.attempts);
         if (fallback.ok) {
-          const output = estimateTokens(fallback.text);
+          const billed = accounting(fallback.usage, promptText, fallback.text);
           return {
             ok: true,
             raw: fallback.text,
@@ -192,20 +207,24 @@ export function createGateway(options = {}) {
             envelope: fallback.parsed.envelope,
             strategy: fallback.parsed.strategy,
             usedModelId: input.fallbackModelId,
-            tokens: { input: tokenInput, output, total: tokenInput + output },
+            tokens: billed.tokens,
+            tokenSource: billed.tokenSource,
             latencyMs: clock() - startedAt,
             attempts,
             failure: null,
             viaFallback: true,
           };
         }
+        const raw = fallback.text ?? primary.text ?? '';
+        const billed = accounting(fallback.usage ?? primary.usage, promptText, raw);
         return {
           ok: false,
-          raw: fallback.text ?? primary.text ?? '',
+          raw,
           cleaned: '',
           envelope: null,
           usedModelId: input.fallbackModelId,
-          tokens: { input: tokenInput, output: estimateTokens(fallback.text ?? ''), total: tokenInput + estimateTokens(fallback.text ?? '') },
+          tokens: billed.tokens,
+          tokenSource: billed.tokenSource,
           latencyMs: clock() - startedAt,
           attempts,
           failure: fallback.failure,
@@ -213,13 +232,15 @@ export function createGateway(options = {}) {
         };
       }
 
+      const billed = accounting(primary.usage, promptText, primary.text ?? '');
       return {
         ok: false,
         raw: primary.text ?? '',
         cleaned: primary.parsed?.cleaned ?? '',
         envelope: null,
         usedModelId: input.modelId,
-        tokens: { input: tokenInput, output: estimateTokens(primary.text ?? ''), total: tokenInput + estimateTokens(primary.text ?? '') },
+        tokens: billed.tokens,
+        tokenSource: billed.tokenSource,
         latencyMs: clock() - startedAt,
         attempts,
         failure: primary.failure,
