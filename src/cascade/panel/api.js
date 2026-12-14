@@ -10,11 +10,12 @@ import { SKILLS, resolveSkill } from '../skills.js';
 import { SCENARIOS } from '../scenarios.js';
 import { DEFAULT_POOL, LINEUP_PRESETS, listPool, queueFromPreset, describeQueue } from '../pool.js';
 import { buildTask, summarizeTask } from '../task.js';
-import { assertRead, auditEvent, canWrite, resolveSession } from '../auth.js';
+import { assertRead, assertManage, auditEvent, canWrite, resolveSession } from '../auth.js';
 import { crossDiff } from '../diff.js';
 import { buildReport, tokenBasis } from '../compose.js';
 import { newRoundId } from '../store.js';
 import { createRunRegistry } from '../runs.js';
+import { normalizeTaskPatch } from '../task.js';
 import { clusterTimeline } from './timeline.js';
 import * as evalModule from '../eval/harness.js';
 
@@ -59,6 +60,7 @@ export function createCascadeHandler(options = {}) {
   if (!store || !engine) throw new Error('控制台需要 store 与 engine');
   const basePath = typeof options.basePath === 'string' ? options.basePath.replace(/\/+$/, '') : '';
   const verifier = options.verifier ?? null;
+  const requireAuth = Boolean(options.requireAuth);
   const channel = options.channel ?? 'sim';
   const panelDir = options.panelDir ?? PANEL_DIR;
   const pollMs = Number(options.pollMs) > 0 ? Number(options.pollMs) : 150;
@@ -171,6 +173,36 @@ export function createCascadeHandler(options = {}) {
     const task = await store.createTask(built.task);
     await auditEvent(store, 'task.created', { taskId: task.id, space: task.space, owner: session.id });
     return { ok: true, status: 201, task: summarizeTask(task) };
+  }
+
+  /** 删除任务：不可逆，所有者限定，正在跑的不许删。 */
+  async function deleteTask(session, taskId) {
+    const task = await readTaskOrThrow(taskId);
+    assertManage(session, task, '删除该任务');
+    if (engine.isRunning(taskId) || runs.isRunning(taskId)) {
+      return { ok: false, status: 409, message: '该任务正在跑，先中止或等它结束再删' };
+    }
+    await store.removeTask(taskId);
+    await auditEvent(store, 'task.deleted', { taskId, space: task.space, by: session.id, rounds: (task.roundIds ?? []).length });
+    return { ok: true, status: 200, taskId, deleted: true };
+  }
+
+  /** 改标题 / 空间 / 共享名单。问题与队列要改走分叉，原轨迹保留。 */
+  async function patchTask(session, taskId, body) {
+    const task = await readTaskOrThrow(taskId);
+    assertManage(session, task, '修改该任务的空间或共享名单');
+    const normalized = normalizeTaskPatch(body ?? {});
+    if (!normalized.ok) return { ok: false, status: 400, message: normalized.message };
+    const patch = normalized.patch;
+    const before = { title: task.title, space: task.space, sharedWith: task.sharedWith ?? [] };
+    const updated = await store.updateTask(taskId, patch);
+    await auditEvent(store, 'task.updated', {
+      taskId,
+      by: session.id,
+      before,
+      after: { title: updated.title, space: updated.space, sharedWith: updated.sharedWith ?? [] },
+    });
+    return { ok: true, status: 200, task: summarizeTask(updated) };
   }
 
   function roundSummary(snapshot) {
@@ -524,7 +556,7 @@ export function createCascadeHandler(options = {}) {
     }
 
     // 事件流不带会话校验之外的处理：先解析会话再决定。
-    const sessionResult = await resolveSession(req, { verifier });
+    const sessionResult = await resolveSession(req, { verifier, requireAuth });
     if (!sessionResult.ok) {
       sendJson(res, 401, { ok: false, message: sessionResult.message });
       return undefined;
@@ -544,6 +576,16 @@ export function createCascadeHandler(options = {}) {
     const detail = path.match(/^\/api\/tasks\/([^/]+)$/);
     if (req.method === 'GET' && detail) {
       sendJson(res, 200, await taskDetail(session, decodeURIComponent(detail[1])));
+      return undefined;
+    }
+    if (req.method === 'DELETE' && detail) {
+      const outcome = await deleteTask(session, decodeURIComponent(detail[1]));
+      sendJson(res, outcome.status ?? 200, outcome);
+      return undefined;
+    }
+    if ((req.method === 'PATCH' || req.method === 'PUT') && detail) {
+      const outcome = await patchTask(session, decodeURIComponent(detail[1]), await readJsonBody(req));
+      sendJson(res, outcome.status ?? 200, outcome);
       return undefined;
     }
 

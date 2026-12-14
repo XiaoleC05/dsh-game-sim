@@ -104,6 +104,28 @@ export function buildTask(input = {}, options = {}) {
   return { ok: true, task };
 }
 
+/**
+ * 任务生命周期补丁：只允许改标题、空间与共享名单。
+ * 问题/约束/队列/技能要改走分叉，原轨迹必须保留。
+ * @returns {{ok: true, patch: object} | {ok: false, message: string}}
+ */
+export function normalizeTaskPatch(input = {}) {
+  const patch = {};
+  if (typeof input.title === 'string' && input.title.trim()) patch.title = text(input.title, 200);
+  if (input.space !== undefined) {
+    if (input.space !== SPACE.PRIVATE && input.space !== SPACE.PUBLIC) {
+      return { ok: false, message: '空间只能是 private 或 public' };
+    }
+    patch.space = input.space;
+  }
+  if (input.sharedWith !== undefined) {
+    if (!Array.isArray(input.sharedWith)) return { ok: false, message: 'sharedWith 必须是字符串数组' };
+    patch.sharedWith = textList(input.sharedWith, 20).map((item) => item.slice(0, 40));
+  }
+  if (Object.keys(patch).length === 0) return { ok: false, message: '没有可改的字段：title / space / sharedWith' };
+  return { ok: true, patch };
+}
+
 /** 面板回显用的任务摘要：不含提示原文，避免列表接口过重。 */
 export function summarizeTask(task) {
   if (!task) return null;
@@ -114,6 +136,7 @@ export function summarizeTask(task) {
     scenarioId: task.scenarioId,
     skillId: task.skillId,
     space: task.space,
+    sharedWith: Array.isArray(task.sharedWith) ? task.sharedWith : [],
     owner: task.owner,
     status: task.status,
     queueLength: length,

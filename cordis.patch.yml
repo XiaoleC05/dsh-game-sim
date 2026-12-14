@@ -21,6 +21,9 @@
         nodeTimeoutMs: 60000
         # 面板与路由：panel: false 只留命令与工具，不起页面。
         panel: true
+        # true = 必须带有效令牌，拒绝 x-cascade-user 自报身份。
+        # 宿主提供 auth/session 服务时会自动注册校验器，届时同样不再接受自报身份。
+        requireAuth: false
         route: true
         panelPort: 57510
         # 轨迹根目录，相对工作区。

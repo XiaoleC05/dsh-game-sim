@@ -53,6 +53,27 @@ function readService(ctx, name) {
   }
 }
 
+/**
+ * 接真令牌校验：宿主提供 auth/session 服务就自动注册，配置里也可直接给校验函数。
+ * 注册成功后 resolveSession 会拒绝自报身份头，冒充路径随之关闭。
+ */
+function registerAuthVerifier(verifier, ctx, config) {
+  const service = readService(ctx, 'auth') ?? readService(ctx, 'session');
+  const fn = typeof service === 'function'
+    ? service
+    : (service?.verifyToken ?? service?.verify ?? service?.resolveToken ?? null);
+  if (typeof fn === 'function') {
+    verifier.register(async (token) => {
+      const hit = await fn(token);
+      const userId = hit?.userId ?? hit?.id ?? hit?.sub;
+      if (!userId) return null;
+      return { userId: String(userId), name: String(hit?.name ?? hit?.displayName ?? userId) };
+    });
+  }
+  if (typeof config.verifyToken === 'function') verifier.register(config.verifyToken);
+  return verifier.size;
+}
+
 function loggerOf(ctx) {
   const log = ctx?.logger;
   return {
@@ -105,6 +126,8 @@ export function createCascadeHostPlugin(ctx, config = {}) {
   const disposers = [];
   const contexts = new Map();
   const verifier = createTokenVerifier();
+  const authCount = registerAuthVerifier(verifier, ctx, config);
+  if (authCount > 0) log.info({ event: 'cascade.auth.registered', verifiers: authCount });
   let panelUrl = null;
   let panelServer = null;
   let panelMounted = false;
@@ -531,6 +554,7 @@ export function createCascadeHostPlugin(ctx, config = {}) {
         },
       },
       verifier,
+      requireAuth: config.requireAuth,
       basePath: MOUNT_PATH,
       version: VERSION,
     });
@@ -594,6 +618,7 @@ export function createCascadeHostPlugin(ctx, config = {}) {
           },
         },
         verifier,
+        requireAuth: config.requireAuth,
         basePath: '',
         version: VERSION,
       });
