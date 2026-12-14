@@ -317,6 +317,13 @@ export function createStore(options = {}) {
     async removeRound(taskId, roundId) {
       await rm(roundDir(taskId, roundId), { recursive: true, force: true });
     },
+
+    /** 删除整个任务及其全部轨迹。调用方必须先过所有者校验并留审计。 */
+    async removeTask(taskId) {
+      const dir = taskDir(taskId);
+      seqCache.delete(join(dir, 'trace.jsonl'));
+      await rm(dir, { recursive: true, force: true });
+    },
   };
 
   return store;

@@ -56,7 +56,9 @@ function headerValue(headers, name) {
 }
 
 /**
- * 把一次 HTTP 请求解析成会话。没有令牌就是本地用户（本地独立模拟鉴权）。
+ * 把一次 HTTP 请求解析成会话。
+ * 未接鉴权时没有令牌就是本地用户；一旦注册了真校验器或显式 requireAuth，
+ * 自报身份头一律不再放行——否则换个头就能冒充任务所有者。
  * @param {{ headers?: object }} req
  */
 export async function resolveSession(req, options = {}) {
@@ -66,6 +68,14 @@ export async function resolveSession(req, options = {}) {
     const hit = await verifier.verify(token);
     if (!hit) return { ok: false, status: 401, message: '令牌无效或已失效' };
     return { ok: true, session: { id: hit.userId, name: hit.name, external: true } };
+  }
+  const strict = Boolean(options.requireAuth) || (verifier && Number(verifier.size) > 0);
+  if (strict) {
+    return {
+      ok: false,
+      status: 401,
+      message: token ? '令牌无效或已失效' : '需要有效令牌：本实例已开启鉴权，不接受自报身份',
+    };
   }
   const named = headerValue(req?.headers, 'x-cascade-user');
   if (named) return { ok: true, session: { id: String(named).slice(0, 40), name: String(named).slice(0, 40), local: true } };
@@ -114,6 +124,16 @@ export function assertWrite(session, task) {
   assertRead(session, task);
   if (!canWrite(session, task)) {
     const error = new Error('只有任务所有者可以修改');
+    error.status = 403;
+    throw error;
+  }
+}
+
+/** 删除任务、改空间、改共享名单：比写更重，同样只给所有者，且错误文案要说清动作。 */
+export function assertManage(session, task, action = '管理该任务') {
+  assertRead(session, task);
+  if (!canWrite(session, task)) {
+    const error = new Error('只有任务所有者可以' + action);
     error.status = 403;
     throw error;
   }

@@ -54,6 +54,8 @@ export function apply(ctx, config) {
         tokenLimit: cascadeSettings.tokenLimit,
         nodeTimeoutMs: cascadeSettings.nodeTimeoutMs,
         panel: cascadeSettings.panel,
+        requireAuth: cascadeSettings.requireAuth,
+        verifyToken: cascadeSettings.verifyToken,
         panelPort: cascadeSettings.panelPort,
         route: cascadeSettings.route,
         storageRoot: cascadeSettings.storageRoot,
