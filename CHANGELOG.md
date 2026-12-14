@@ -1,0 +1,66 @@
+# 变更日志
+
+遵循 [Conventional Commits](https://www.conventionalcommits.org/) 与 [SemVer](https://semver.org/lang/zh-CN/)。`feat` → minor，`fix` → patch，`!` 或 `BREAKING CHANGE` → major。
+
+## 0.9.0 — 2026-12-15
+
+把文档承诺但代码没兑现的部分补齐，并修掉三个静默失效的真缺陷。
+
+### 新增
+
+- **分叉真复用**：从已完成节点分叉时复用分叉点之前的产物，不重新请求模型；复用的 Token 记在 `budget.reusedTokens`。改了问题/约束/技能会让前序提示词失效，此时整链重跑并在 `forkReuse.reason` 说明原因。分叉表单补上逐节点换模型与警戒线编辑，并实时提示会不会整链重跑。（#20）
+- **快照自愈**：`snapshot.json` 缺失或损坏时，已结束的轨迹从 `trace.jsonl` + `replay.jsonl` 折叠重建，信封从原始响应重新解析拿回未截断正文。新增 `src/cascade/snapshot.js`。（#20）
+- **回放接口**：`GET /api/tasks/:id/rounds/:roundId/replay` 返回每节点完整提示、原始响应、清洗后文本与尝试记录。面板回放视图新增按需加载卡片，逐节点折叠展开。（#20）
+- **首局实时**：`POST /run` 立刻返回 `roundId`，不必等快照落盘即可订阅。（#22）
+- **事件驱动 SSE**：新增 `src/cascade/runs.js` 运行登记处，活跃轨迹由进程内推送，不再每 150ms 读文件；`engine.observe()` 支持构造后挂观察者。（#22）
+- **逐字增量**：`delta` 事件带 nodeId 推送模型输出，面板按节点累积显示。（#22）
+- **运行中止**：`POST /api/tasks/:id/cancel` 与 `cascade_cancel` 工具；轨迹落 `cancelled`，已完成节点保留。面板中止走二次确认。（#22）
+- **重跑跟随**：裁决打回时父轮在 `done` 之前发 `spawned`，面板自动切到子轮。（#22）
+- **实测 Token**：relay 开启 `stream_options.include_usage`，dsh 从 finish chunk 取 usage；新增 `tokensFromUsage` 归一各家字段。节点带 `tokenSource`，报告与指标页明写实测/估算/混合。（#24）
+- **Anthropic 原生通道**：`x-api-key` + `anthropic-version`，文本取 `content_block_delta`，usage 从 `message_start` 与 `message_delta` 合并，流内 `error` 按限流归类。（#24）
+- **评测队列运行时发现**：新增 `pickCrossVendorQueue`，跨厂商挑选；`result.config.queueSource` 注明 `host` / `default` / `explicit`。（#24）
+- **真令牌校验接通**：宿主提供 `auth`/`session` 服务即自动注册，或配置 `verifyToken` 函数；新增 `requireAuth`。（#26）
+- **任务生命周期**：`DELETE /api/tasks/:id`、`PATCH /api/tasks/:id`（改 `title`/`space`/`sharedWith`），所有者限定并留审计（记改动前后）。（#26）
+- **控制面板六维改造**：健康度首屏、防抖搜索、筛选与搜索词保存、删除强确认（原样输入任务 id）、空间横幅与徽章、共享名单管理、新鲜度戳、错误原因与建议动作映射 + 请求标识、页面不可见暂停轮询。组件收口到 `dom.js`，新增 `views/sharing.js`。（#28）
+- **评测发起与进度**：面板补「开始评测」入口与进度条；`harness.run` 接受 `onProgress`，新增 `GET /api/eval/progress`。（#28）
+- **用例扩容**：16 → 32（每场景 8 例），原有 16 例逐字保留以维持可比性。（#30）
+- **统计效力段**：报告新增「## 5 统计效力」，写明用例规模与「不足以下统计结论」的界限；`sim` 通道在对照表之前给出醒目警告。（#30）
+- **文档**：新增 `docs/API.md`、`docs/CONFIG.md`、`CONTRIBUTING.md`、`CODE_OF_CONDUCT.md`、`ROADMAP.md`、`CHANGELOG.md`；README 按七维重写。（#32）
+
+### 修复
+
+- **评测检出率与抑制率从来没算出来过**：`aggregateGroup` 从 `row` 顶层取 `detectionRate`/`suppressionRate`，而数据在 `row.score` 里，导致两项永远 `null`、报告整列「不适用」，`notApplicable` 计数还因 `undefined !== null` 报 0。改为从 `score` 取。修复后 A 组检出 33.3%/抑制 0%，C 组 100%/100%。（#30）
+- **评测页读错契约层级**：视图读顶层 `payload.groups`，而接口返回 `payload.result.groups`、指标在 `group.summary`、`ablation` 是对象而非数组——三组对照与消融在面板上从来没显示出来过。按真实契约重写。（#28）
+- **环境变量通道配置从未生效**：README 承诺的 `DSH_CASCADE_RELAY_*` 没有任何调用方传 `env`；且 config 默认空字符串会用 `??` 挡住环境变量。改为 `pickPort` 回落进程环境并用 `||`。（#30）
+- **原子写 EPERM**：Windows 上 `rename` 撞到并发读句柄会让整局失败。改为退避重试并清理临时文件。（#22）
+- **任务状态滞后**：原来在 `round.end` 之后才落盘，面板收到 `done` 去读任务会看到「运行中」。改为发 `round.end` 前先落盘。（#22）
+- **快照重建覆盖最终快照**：中途折叠出的半成品写回去会盖掉引擎随后落的最终快照。重建只处理已结束的轨迹。（#22）
+- **共享组件 `replaceChildren` 传数组**：真实 DOM 会抛。改为展开，并全仓审计同类调用。（#28）
+- **非法路径参数回 500**：`store.assertId` 的错误带上 `status 400`。（#20）
+- **版本号不一致**：`host.js` 的 `VERSION` 与 `package.json` 对齐到 0.9.0，并加测试钉住。（#32）
+- 评测用例行补 `taskId`，下钻可跳轨迹；`roundSummary` 补 `rerunRequested`、`forkReuse`、`rebuilt`、`tokenBasis`。（#22 #24 #28）
+
+### 变更
+
+- 通道选择顺序：显式配置 > `relay` > `anthropic` > `dsh` > `sim`。
+- `cordis.patch.yml` 新增 `anthropicBaseUrl`、`anthropicApiKey`、`requireAuth`。
+- 注册真校验器或 `requireAuth: true` 后，`x-cascade-user` 自报身份一律 401。未配置鉴权时保持原本机行为。
+- 文档同步：产物路径补 `rounds/` 层、`roundId` 改为实际格式、测试数与用例数更新、已修掉的限制从「已知限制」移除。
+
+### 测试
+
+191 项（190 过、1 跳过、0 失败）。跳过的是需要本机 DSH 源码检出的真实宿主端到端用例。离线验收 20 项全过。
+
+新增测试文件：`cascade.recovery.test.js`、`cascade.realtime.test.js`、`cascade.usage.test.js`、`cascade.auth.lifecycle.test.js`、`cascade.eval.integrity.test.js`、`docs.consistency.test.js`。
+
+## 0.8.0 — 2026-12-12
+
+**BREAKING CHANGE**：移除博弈推演整套代码，插件只保留多模型协同推演。`/sim` 命令、`gamesim_*` 工具、`/gamesim` 面板路由、`./kernel` 导出全部移除。删除 `src/adapter`、`src/engine`、`src/kernel`（含 6 组场景）、`src/panel`、`src/shared` 五层与 `bin/gamesim.js`、19 个博弈推演测试、7 个验收脚本、`docs/DESIGN.md`。（#16）
+
+## 0.7.1 — 2026-12-12
+
+修正 CI 上的测试桩：挂起桩的定时器留在事件循环里，避免进程提前退出。（#9）
+
+## 0.7.0 — 2026-12-12
+
+多模型协同推演子系统首个可用版本：领域契约与 Review Skill 库、四场景、模型池与任务存储（#8）；多模型网关与容错（#9）；级联状态机与上下文路由器（#10）；分歧溯源树、闭环校验、方案合成、三类差异与四项指标（#11）；同源控制台八视图（#12）；16 个评测用例与三组对照加消融（#13）；DSH 宿主接线、独立入口、侧边栏页签与离线验收（#14）；宿主 provider 路由与运行时模型发现（#15）。
