@@ -39,6 +39,7 @@ export const TASK_STATUS = Object.freeze({
   PAUSED: 'paused',
   DONE: 'done',
   FAILED: 'failed',
+  CANCELLED: 'cancelled',
 });
 
 export const SPACE = Object.freeze({ PRIVATE: 'private', PUBLIC: 'public' });
@@ -64,6 +65,7 @@ export const EVENT = Object.freeze({
   COMPOSE: 'compose.start',
   COMPOSED: 'compose.done',
   ROUND_END: 'round.end',
+  ROUND_SPAWNED: 'round.spawned',
   BUDGET_TRUNCATED: 'budget.truncated',
   FORKED: 'round.forked',
   ERROR: 'error',
@@ -98,6 +100,7 @@ export const ERRORS = Object.freeze({
   NODE_TIMEOUT: '节点超时（60 秒）',
   NODE_FORMAT: '输出无法解析成信封，已按格式失败处理，不计为 PASS',
   NODE_RATE_LIMITED: '中转站限流，退避后仍失败',
+  NODE_CANCELLED: '用户中止了本次推演',
   BUDGET_EXCEEDED: 'Token 已达任务警戒线，后续节点不再启动',
   NO_CHANNEL: '没有可用的模型通道',
   BLIND_LEAK: '送审材料里出现了前序模型标识',

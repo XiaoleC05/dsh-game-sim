@@ -34,6 +34,7 @@ export const TASK_STATUS_LABEL = Object.freeze({
   paused: '已暂停',
   done: '已完成',
   failed: '失败',
+  cancelled: '已中止',
 });
 
 /** 比率展示：null 表示不适用，绝不当成 0%。 */

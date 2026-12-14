@@ -4,11 +4,12 @@
  */
 import { createServer } from 'node:http';
 import { join } from 'node:path';
-import { createStore } from './store.js';
+import { createStore, newRoundId } from './store.js';
 import { createEngine } from './engine.js';
 import { createGateway, pickPort } from './gateway/index.js';
 import { DEFAULT_POOL, discoverPool } from './pool.js';
 import { createCascadeHandler } from './panel/api.js';
+import { createRunRegistry } from './runs.js';
 import { createTokenVerifier } from './auth.js';
 import { buildReport } from './compose.js';
 import { SCENARIOS, getScenario } from './scenarios.js';
@@ -137,6 +138,7 @@ export function createCascadeHostPlugin(ctx, config = {}) {
       store,
       gateway,
       engine,
+      runs: createRunRegistry(),
       mode: picked.mode,
       reason: picked.reason,
       port: picked.port,
@@ -226,8 +228,15 @@ export function createCascadeHostPlugin(ctx, config = {}) {
     });
     if (!built.ok) throw new Error(built.message);
     const task = await entry.store.createTask(built.task);
-    const { latest } = await entry.engine.run(task);
-    return { task, round: latest, entry };
+    // 命令与工具起的局也登记：面板同样能实时看到、也能中止。
+    const roundId = newRoundId(task.id, 'r1');
+    const handle = entry.runs.begin(task.id, roundId);
+    try {
+      const { latest } = await entry.engine.run(task, { roundId, signal: handle.signal, onDelta: handle.onDelta });
+      return { task, round: latest, entry };
+    } finally {
+      handle.end();
+    }
   }
 
   // ---- 命令 ----
@@ -351,6 +360,28 @@ export function createCascadeHostPlugin(ctx, config = {}) {
         },
       },
       {
+        name: 'cascade_cancel',
+        description: '中止某个任务正在跑的流水线。已完成的节点保留，当前节点收尾后轨迹落 cancelled；不删任何落盘记录。',
+        parameters: {
+          type: 'object',
+          additionalProperties: false,
+          properties: { taskId: { type: 'string', description: '要中止的任务 id' } },
+          required: ['taskId'],
+        },
+        execute: async (input, context) => {
+          const entry = contextFor(resolveWorkspace(context?.agent ?? null, config));
+          const taskId = String(input?.taskId ?? '');
+          const current = entry.runs.current(taskId);
+          if (!current) return { text: '该任务当前没有在跑的流水线：' + taskId, value: { cancelled: false } };
+          entry.runs.cancel(taskId);
+          await entry.store.audit({ action: 'pipeline.cancelled', taskId, roundId: current.roundId, by: 'tool' });
+          return {
+            text: '已发出中止信号：任务 ' + taskId + '，轨迹 ' + current.roundId,
+            value: { cancelled: true, taskId, roundId: current.roundId },
+          };
+        },
+      },
+      {
         name: 'cascade_list',
         description: '列出当前工作区的级联推演任务。',
         parameters: { type: 'object', additionalProperties: false, properties: {}, required: [] },
@@ -466,6 +497,7 @@ export function createCascadeHostPlugin(ctx, config = {}) {
     const api = createCascadeHandler({
       store: entry.store,
       engine: entry.engine,
+      runs: entry.runs,
       channel: entry.mode,
       channelLabel: CHANNEL_LABEL[entry.mode] ?? entry.mode,
       channelReason: () => entry.reason,
@@ -515,6 +547,7 @@ export function createCascadeHostPlugin(ctx, config = {}) {
       const handler = createCascadeHandler({
         store: entry.store,
         engine: entry.engine,
+        runs: entry.runs,
         channel: entry.mode,
         channelLabel: CHANNEL_LABEL[entry.mode] ?? entry.mode,
         channelReason: () => entry.reason,

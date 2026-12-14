@@ -122,12 +122,14 @@ export function createEngine(options = {}) {
   const onEvent = typeof options.onEvent === 'function' ? options.onEvent : null;
   const estimator = typeof options.estimator === 'function' ? options.estimator : estimateTokens;
   const active = new Map();
+  const observers = new Set();
+  if (onEvent) observers.add(onEvent);
 
   async function emit(taskId, roundId, type, payload = {}) {
     const record = await store.appendEvent(taskId, roundId, { type, payload });
-    if (onEvent) {
+    for (const fn of [...observers]) {
       try {
-        onEvent(record);
+        fn(record);
       } catch {
         // 下游观察者失败不影响推演
       }
@@ -190,7 +192,10 @@ export function createEngine(options = {}) {
       fallbackModelId: queueNode.fallbackModelId ?? null,
       messages: [{ role: 'user', content: finalPrompt }],
       signal,
-      onDelta: input.onDelta,
+      // 增量带上节点身份，面板才知道这段字是谁在吐。
+      onDelta: input.onDelta
+        ? (text) => input.onDelta(text, { nodeId: queueNode.nodeId, role, modelId: queueNode.modelId })
+        : undefined,
     });
 
     budget.charge(queueNode.nodeId, result.tokens?.total ?? 0);
@@ -271,7 +276,8 @@ export function createEngine(options = {}) {
 
     const existing = input.existing ?? null;
     const kind = input.kind ?? 'r1';
-    const roundId = existing?.roundId ?? newRoundId(task.id, kind);
+    // roundId 可由调用方预先给定：POST /run 要立刻把它回给面板去订阅。
+    const roundId = existing?.roundId ?? input.roundId ?? newRoundId(task.id, kind);
     // retry 复用整条已完成轨迹；fork 只复用分叉点之前的节点，roundId 仍是新的。
     const seed = existing ? existing.nodes : (input.reuseNodes ?? []);
     const nodes = seed.map((run) => ({ ...run }));
@@ -457,7 +463,16 @@ export function createEngine(options = {}) {
     }
 
     // ---- 合成 ----
-    state.status = paused ? 'paused' : 'done';
+    const cancelled = Boolean(input.signal?.aborted);
+    if (cancelled) {
+      // 中止不是模型出错：把中止节点的原因改写成用户动作，别报成超时。
+      for (const run of state.nodes) {
+        if (run.status === NODE_STATUS.FAILED && run.failure?.code !== 'CANCELLED') {
+          run.failure = { code: 'CANCELLED', message: ERRORS.NODE_CANCELLED, httpStatus: null, retryable: false };
+        }
+      }
+    }
+    state.status = cancelled ? TASK_STATUS.CANCELLED : paused ? 'paused' : 'done';
     state.budget = { ...budget.snapshot(), truncated, savedTokens: 0, reusedTokens };
 
     if (state.earlyStop) {
@@ -524,12 +539,25 @@ export function createEngine(options = {}) {
       finalSource: state.final?.source ?? null,
       snapshotPath,
     });
+    // 重跑子轮预先编好号，父轮结束前就告诉订阅者下一步去哪条轨迹。
+    const spawnedRoundId = state.rerunRequested ? (input.rerunRoundId ?? null) : null;
+    if (spawnedRoundId) {
+      await emit(task.id, roundId, EVENT.ROUND_SPAWNED, { roundId: spawnedRoundId, kind: 'rerun' });
+    }
+    // 任务状态必须在 round.end 之前落盘：面板收到 done 就会去读任务，晚一步就看到「运行中」。
+    const prior = await store.readTask(task.id);
+    await store.updateTask(task.id, {
+      status: taskStatusOf(state),
+      latestRoundId: roundId,
+      roundIds: [...new Set([...(prior?.roundIds ?? []), roundId])],
+    });
     await emit(task.id, roundId, EVENT.ROUND_END, {
       status: state.status,
       earlyStop: state.earlyStop,
       judgeEntered: state.judgeEntered,
       truncated,
       rerunRequested: state.rerunRequested,
+      spawnedRoundId,
     });
 
     return state;
@@ -548,16 +576,27 @@ export function createEngine(options = {}) {
     return text;
   }
 
+  /** 轨迹状态 → 任务状态。中止与失败暂停要分开，面板才能给出不同的下一步。 */
+  function taskStatusOf(round) {
+    if (round.status === TASK_STATUS.DONE) return TASK_STATUS.DONE;
+    if (round.status === TASK_STATUS.CANCELLED) return TASK_STATUS.CANCELLED;
+    return TASK_STATUS.PAUSED;
+  }
+
   async function runOnce(task, input = {}) {
     if (active.has(task.id)) throw new Error(ERRORS.TASK_RUNNING);
+    const kind = input.kind ?? 'r1';
+    const roundId = input.roundId ?? newRoundId(task.id, kind);
+    const rerunRoundId = newRoundId(task.id, 'rerun');
     const promise = (async () => {
       await store.updateTask(task.id, { status: TASK_STATUS.RUNNING });
-      const first = await execute({ task, kind: input.kind ?? 'r1', signal: input.signal, onDelta: input.onDelta });
+      const first = await execute({ task, kind, roundId, rerunRoundId, signal: input.signal, onDelta: input.onDelta });
       const rounds = [first];
       if (first.rerunRequested) {
         const second = await execute({
           task,
           kind: 'rerun',
+          roundId: rerunRoundId,
           parentRoundId: first.roundId,
           rerunCount: first.rerunCount + 1,
           signal: input.signal,
@@ -568,7 +607,7 @@ export function createEngine(options = {}) {
       const latest = rounds[rounds.length - 1];
       const roundIds = [...new Set([...(task.roundIds ?? []), ...rounds.map((item) => item.roundId)])];
       await store.updateTask(task.id, {
-        status: latest.status === 'done' ? TASK_STATUS.DONE : TASK_STATUS.PAUSED,
+        status: taskStatusOf(latest),
         latestRoundId: latest.roundId,
         roundIds,
       });
@@ -605,7 +644,7 @@ export function createEngine(options = {}) {
         onDelta: input.onDelta,
       });
       await store.updateTask(task.id, {
-        status: result.status === 'done' ? TASK_STATUS.DONE : TASK_STATUS.PAUSED,
+        status: taskStatusOf(result),
         latestRoundId: result.roundId,
         roundIds: [...new Set([...(task.roundIds ?? []), result.roundId])],
       });
@@ -637,7 +676,7 @@ export function createEngine(options = {}) {
         payload: { from: input.roundId, fromNode: input.fromNode ?? null, changes, reused: reuse.reused, reason: reuse.reason },
       });
       await store.updateTask(task.id, {
-        status: result.status === 'done' ? TASK_STATUS.DONE : TASK_STATUS.PAUSED,
+        status: taskStatusOf(result),
         latestRoundId: result.roundId,
         roundIds: [...new Set([...(task.roundIds ?? []), result.roundId])],
       });
@@ -658,6 +697,13 @@ export function createEngine(options = {}) {
 
     isRunning(taskId) {
       return active.has(taskId);
+    },
+
+    /** 构造后再挂事件观察者（面板的 SSE 推送用），返回退订函数。 */
+    observe(fn) {
+      if (typeof fn !== 'function') return () => {};
+      observers.add(fn);
+      return () => observers.delete(fn);
     },
   };
 }

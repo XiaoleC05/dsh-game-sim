@@ -115,6 +115,8 @@ function installDom() {
     querySelector: () => null,
     querySelectorAll: () => [],
     addEventListener() {},
+    removeEventListener() {},
+    visibilityState: 'visible',
   };
   return () => {
     delete globalThis.document;
@@ -242,6 +244,88 @@ test('轨迹视图：分叉表单能换模型，并提前说明会不会整链�
     assert.ok(m1Select, '分叉表单必须能改每个节点的模型');
     rendered.cleanup?.();
   } finally {
+    undo();
+  }
+});
+
+test('运行看板：中止要二次确认，逐字增量与连接状态真的接上了', async () => {
+  const undo = installDom();
+  const sources = [];
+  class FakeEventSource {
+    static CLOSED = 2;
+    constructor(url) {
+      this.url = url;
+      this.listeners = {};
+      this.readyState = 1;
+      sources.push(this);
+    }
+    addEventListener(name, fn) {
+      (this.listeners[name] = this.listeners[name] ?? []).push(fn);
+    }
+    close() {
+      this.readyState = 2;
+    }
+    dispatch(name, data) {
+      for (const fn of this.listeners[name] ?? []) fn({ data: JSON.stringify(data) });
+    }
+  }
+  globalThis.EventSource = FakeEventSource;
+  globalThis.history = { replaceState() {} };
+  const posts = [];
+  try {
+    const view = await import('../src/cascade/panel/views/live.js');
+    const round = {
+      roundId: 'task-z-r1-abc',
+      kind: 'r1',
+      status: 'running',
+      createdAt: '2026-12-15T00:00:00.000Z',
+      earlyStop: false,
+      judgeEntered: false,
+      nodes: [],
+      timeline: [
+        { nodeId: 'M1', role: 'proposer', modelId: 'a', status: 'pass', tokens: 10, latencyMs: 5, executed: true },
+        { nodeId: 'M2', role: 'reviewer', modelId: 'b', status: 'running', tokens: 0, latencyMs: 0, executed: true },
+      ],
+      budget: { usedTokens: 10, limit: 120000 },
+    };
+    const ctx = {
+      state: { taskId: 'task-z', roundId: round.roundId, nodeId: '' },
+      navigate() {},
+      setContext() {},
+      notice() {},
+      getBootstrap: async () => ({}),
+      get: async () => ({ ok: true, task: { id: 'task-z', title: '运行看板', canWrite: true, latestRoundId: round.roundId, limits: { tokenLimit: 120000 } }, rounds: [round] }),
+      post: async (path, body) => {
+        posts.push(path);
+        return { ok: true, roundId: round.roundId };
+      },
+    };
+    const rendered = await view.render(ctx);
+    assert.equal(sources.length, 1, '应订阅一条事件流');
+    assert.match(sources[0].url, /after=0/);
+
+    const stream = sources[0];
+    stream.dispatch('open', {});
+    stream.dispatch('trace', { seq: 1, ts: Date.now(), type: 'node.start', payload: { nodeId: 'M2', role: 'reviewer', modelId: 'b' } });
+    stream.dispatch('delta', { nodeId: 'M2', role: 'reviewer', modelId: 'b', text: '正在逐字推理' });
+    const all = texts(rendered.node).join('|');
+    assert.match(all, /实时推送/, '连接状态要显示为实时推送');
+    assert.match(all, /正在逐字推理/, '增量文本要渲染出来');
+    assert.match(all, /M2 正在推理/);
+
+    const cancelBtn = findNode(rendered.node, (node) => node.tagName === 'BUTTON' && String(node.textContent) === '中止本轮');
+    assert.ok(cancelBtn, '运行中必须能中止');
+    assert.match(cancelBtn.className, /btn-danger/, '高危操作要有区别于只读跳转的样式');
+    cancelBtn.dispatch('click');
+    assert.equal(posts.length, 0, '第一次点只进入待确认态，不发请求');
+    const armed = findNode(rendered.node, (node) => node.tagName === 'BUTTON' && String(node.textContent).includes('确认中止'));
+    assert.ok(armed, '必须出现二次确认按钮');
+    armed.dispatch('click');
+    assert.deepEqual(posts, ['/tasks/task-z/cancel'], '第二次点才真的发中止请求');
+    rendered.cleanup?.();
+  } finally {
+    delete globalThis.EventSource;
+    delete globalThis.history;
     undo();
   }
 });

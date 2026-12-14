@@ -2,7 +2,7 @@
  * 运行看板：流水线图 + KPI + SSE 事件流。
  * 事件流断开后可以带 ?after=<最后 seq> 续接；刷新页面按 hash 里的 roundId 恢复。
  */
-import { ROLE_LABEL, button, card, clockText, el, emptyState, errorBox, msText, percent, tokenText } from '../dom.js';
+import { ROLE_LABEL, badge, button, card, clockText, el, emptyState, errorBox, msText, percent, tokenText } from '../dom.js';
 import { renderPipeline, renderLegend } from '../charts/pipeline.js';
 
 const KIND_LABEL = { r1: '首轮', rerun: '重跑', fork: '分叉' };
@@ -98,6 +98,10 @@ export async function render(ctx) {
     eventCount: 0,
     events: [],
     metrics: null,
+    deltas: {},
+    connection: 'idle',
+    lastEventAt: 0,
+    cancelArmed: false,
   };
 
   const roundOf = (roundId) => rounds.find((item) => item.roundId === roundId) ?? null;
@@ -107,9 +111,42 @@ export async function render(ctx) {
   const logRegion = el('ol', { class: 'event-log', 'aria-label': '事件流', 'aria-live': 'off' });
   const statusLine = el('p', { class: 'hint', role: 'status', text: '准备中…' });
   const actionsRegion = el('div', { class: 'row tight' });
+  const liveRegion = el('div', { class: 'stack' });
+  const connectionBadge = badge('未连接', '');
   let source = null;
   let pollTimer = null;
   let waitTimer = null;
+  let onVisibility = null;
+
+  /** 连接状态与数据新鲜度：让用户知道看的是实时值还是停住的旧值。 */
+  function paintConnection() {
+    const map = {
+      idle: ['未连接', ''],
+      connecting: ['连接中', 'info'],
+      live: ['实时推送', 'ok'],
+      paused: ['页面不可见，已暂停', 'warn'],
+      closed: ['已断开', 'bad'],
+      finished: ['本轮已结束', 'skip'],
+    };
+    const [label, kind] = map[run.connection] ?? map.idle;
+    connectionBadge.textContent = label;
+    connectionBadge.className = 'badge' + (kind ? ' badge-' + kind : '');
+    connectionBadge.title = run.lastEventAt ? '最后事件：' + clockText(run.lastEventAt) : '还没有收到事件';
+  }
+
+  /** 当前节点正在吐的字：只留最近一段，避免长正文把看板撑爆。 */
+  function paintLive() {
+    const nodeId = run.current;
+    const text = nodeId ? String(run.deltas[nodeId] ?? '') : '';
+    if (!text) {
+      liveRegion.replaceChildren();
+      return;
+    }
+    liveRegion.replaceChildren(
+      el('span', { class: 'field-label', text: nodeId + ' 正在推理（实时增量）' }),
+      el('pre', { class: 'plain', text: text.slice(-1200) }),
+    );
+  }
 
   function closeSource() {
     if (source) {
@@ -313,6 +350,13 @@ export async function render(ctx) {
       button('刷新', () => ctx.navigate('live/' + encodeURIComponent(taskId) + (run.roundId ? '/' + encodeURIComponent(run.roundId) : '')), {
         variant: 'btn-small',
       }),
+      // 高危写操作与只读跳转拉开距离：单独一行、红色、二次确认。
+      canWrite && run.roundId && !run.finished
+        ? button(run.cancelArmed ? '确认中止（再点一次）' : '中止本轮', () => cancelRun(), {
+            variant: 'btn-small btn-danger',
+            'aria-label': run.cancelArmed ? '确认中止本轮推演' : '中止本轮推演',
+          })
+        : null,
     );
     actionsRegion.replaceChildren(links);
   }
@@ -331,7 +375,41 @@ export async function render(ctx) {
       '/stream?after=' +
       Number(after >= 0 ? after : run.lastSeq);
     statusLine.textContent = '正在订阅事件流（after=' + Number(after) + '）…';
+    run.connection = 'connecting';
+    paintConnection();
     source = new EventSource(url);
+    source.addEventListener('open', () => {
+      run.connection = 'live';
+      paintConnection();
+    });
+    source.addEventListener('delta', (event) => {
+      let row = null;
+      try {
+        row = JSON.parse(event.data);
+      } catch {
+        return;
+      }
+      if (!row?.nodeId || typeof row.text !== 'string') return;
+      run.deltas[row.nodeId] = String(run.deltas[row.nodeId] ?? '') + row.text;
+      run.lastEventAt = Date.now();
+      paintLive();
+      paintConnection();
+    });
+    source.addEventListener('spawned', (event) => {
+      let row = null;
+      try {
+        row = JSON.parse(event.data);
+      } catch {
+        return;
+      }
+      if (!row?.roundId) return;
+      // 裁决打回：直接跟到子轮，不用回去轮询任务详情。
+      run.pendingSpawn = row.roundId;
+      statusLine.textContent = '裁决打回，整链重跑：即将切到子轨迹 ' + row.roundId;
+    });
+    source.addEventListener('cancelled', () => {
+      statusLine.textContent = '已发出中止信号，当前节点收尾后本轮落「已中止」。';
+    });
     source.addEventListener('trace', (event) => {
       let row = null;
       try {
@@ -341,13 +419,17 @@ export async function render(ctx) {
       }
       run.lastSeq = Math.max(run.lastSeq, Number(row.seq) || 0);
       run.eventCount += 1;
+      run.lastEventAt = Number(row.ts) || Date.now();
+      run.connection = 'live';
       run.events.push(row);
       if (run.events.length > 300) run.events = run.events.slice(-300);
       applyEvent(row);
       paintPipeline();
       paintKpis();
       paintLog();
-      statusLine.textContent = '已收到 ' + run.eventCount + ' 条事件，最后 seq=' + run.lastSeq;
+      paintLive();
+      paintConnection();
+      statusLine.textContent = '已收到 ' + run.eventCount + ' 条事件，最后 seq=' + run.lastSeq + '（' + clockText(run.lastEventAt) + '）';
     });
     source.addEventListener('done', (event) => {
       let round = null;
@@ -367,6 +449,8 @@ export async function render(ctx) {
           payload = {};
         }
         statusLine.textContent = '事件流报错：' + (payload.message ?? '服务端返回错误');
+        run.connection = 'closed';
+        paintConnection();
         closeSource();
         return;
       }
@@ -377,6 +461,8 @@ export async function render(ctx) {
       // EventSource 自带的 onerror：不静默重试，交给用户点「重连事件流」
       if (source && source.readyState === EventSource.CLOSED) {
         closeSource();
+        run.connection = 'closed';
+        paintConnection();
         statusLine.textContent = '事件流已断开。点「重连事件流」从 seq=' + run.lastSeq + ' 继续。';
       }
     });
@@ -384,7 +470,18 @@ export async function render(ctx) {
 
   function finish(round) {
     run.finished = true;
+    run.connection = 'finished';
+    run.deltas = {};
+    paintLive();
+    paintConnection();
     closeSource();
+    if (run.pendingSpawn) {
+      const next = run.pendingSpawn;
+      run.pendingSpawn = null;
+      ctx.setContext({ taskId, roundId: next });
+      ctx.navigate('live/' + encodeURIComponent(taskId) + '/' + encodeURIComponent(next));
+      return;
+    }
     if (round) {
       if (Array.isArray(round.timeline) && round.timeline.length) {
         run.nodes = round.timeline.map((row) => ({
@@ -422,6 +519,36 @@ export async function render(ctx) {
     ctx.notice('本轮已结束', 'ok');
   }
 
+  /** 切到一条新轨迹并立刻订阅。 */
+  function adoptRound(roundId) {
+    stopTimers();
+    run.roundId = roundId;
+    run.finished = false;
+    run.lastSeq = 0;
+    run.eventCount = 0;
+    run.events = [];
+    run.deltas = {};
+    run.tokens = 0;
+    run.earlyStop = false;
+    run.judgeEntered = false;
+    run.truncated = false;
+    run.metrics = null;
+    run.current = '';
+    run.cancelArmed = false;
+    ctx.setContext({ taskId, roundId });
+    try {
+      history.replaceState(null, '', '#/live/' + encodeURIComponent(taskId) + '/' + encodeURIComponent(roundId));
+    } catch {
+      // 某些宿主禁 replaceState，hash 里的旧值不影响当前视图
+    }
+    seedNodes();
+    paintPipeline();
+    paintKpis();
+    paintActions();
+    paintLive();
+    connect(0);
+  }
+
   async function startRun() {
     if (!canWrite) {
       ctx.notice('只有任务所有者可以启动流水线。', 'bad');
@@ -440,12 +567,19 @@ export async function render(ctx) {
       statusLine.textContent = '启动失败：' + (result.message ?? '未知原因');
       return;
     }
+    // 服务端现在立刻回轨迹号：首局也能实时跟，不用等快照落盘。
+    if (result.roundId) {
+      adoptRound(result.roundId);
+      statusLine.textContent = '流水线已启动，正在实时接收事件…';
+      return;
+    }
+    // 兜底：旧服务端只回 taskId，仍按轮询等第一份快照。
     const startedAt = Date.now();
     statusLine.textContent = '流水线已在后台启动，等待第一份轨迹快照落盘…';
     stopTimers();
     waitTimer = setInterval(() => {
       const seconds = Math.round((Date.now() - startedAt) / 1000);
-      statusLine.textContent = '流水线运行中（' + seconds + ' 秒）：引擎按节点推进，轨迹快照写入后事件流会一次性补齐历史。';
+      statusLine.textContent = '流水线运行中（' + seconds + ' 秒）：等待服务端返回轨迹编号。';
     }, 1000);
     pollTimer = setInterval(async () => {
       let latest;
@@ -455,29 +589,35 @@ export async function render(ctx) {
         return;
       }
       const fresh = (latest.rounds ?? []).find((item) => item.roundId && !known.has(item.roundId));
-      if (!fresh) return;
-      stopTimers();
-      run.roundId = fresh.roundId;
-      run.finished = false;
-      run.lastSeq = 0;
-      run.eventCount = 0;
-      run.events = [];
-      run.tokens = 0;
-      run.earlyStop = false;
-      run.judgeEntered = false;
-      run.truncated = false;
-      ctx.setContext({ taskId, roundId: fresh.roundId });
-      try {
-        history.replaceState(null, '', '#/live/' + encodeURIComponent(taskId) + '/' + encodeURIComponent(fresh.roundId));
-      } catch {
-        // 某些宿主禁 replaceState，hash 里的旧值不影响当前视图
-      }
-      seedNodes();
-      paintPipeline();
-      paintKpis();
-      paintActions();
-      connect(0);
+      if (fresh) adoptRound(fresh.roundId);
     }, 900);
+  }
+
+  /** 中止是写操作：第一次点只进入待确认态，再点一次才真发请求。 */
+  async function cancelRun() {
+    if (!canWrite) {
+      ctx.notice('只有任务所有者可以中止流水线。', 'bad');
+      return;
+    }
+    if (!run.cancelArmed) {
+      run.cancelArmed = true;
+      paintActions();
+      statusLine.textContent = '再点一次「确认中止」才会真的停下：已完成节点保留，当前节点作废，Token 不会退回。';
+      return;
+    }
+    run.cancelArmed = false;
+    paintActions();
+    statusLine.textContent = '正在中止…';
+    try {
+      const result = await ctx.post('/tasks/' + encodeURIComponent(taskId) + '/cancel', {});
+      if (!result.ok) {
+        statusLine.textContent = '中止失败：' + (result.message ?? '该任务当前没有在跑的流水线');
+        return;
+      }
+      ctx.notice('已发出中止信号', 'ok');
+    } catch (error) {
+      statusLine.textContent = '中止失败：' + error.message;
+    }
   }
 
   async function retryRound() {
@@ -561,17 +701,44 @@ export async function render(ctx) {
     { class: 'stack' },
     headerCard,
     card('节点流水线', { subtitle: '跳过的节点照样画在这里，状态以文字标注，不只看颜色。' }, pipelineRegion),
-    card('事件流', { subtitle: '每行是一条 trace 事件；断开后按最后 seq 续接。', flush: true }, logRegion),
+    card(
+      '事件流',
+      {
+        subtitle: '每行是一条 trace 事件；断开后按最后 seq 续接。',
+        actions: [connectionBadge],
+        flush: true,
+      },
+      liveRegion,
+      logRegion,
+    ),
     el('div', { class: 'stack' }, statusLine),
   );
 
   connect(0);
+  paintConnection();
+
+  // 页面不可见时断开订阅，回来再按最后 seq 续接：别在后台白烧连接与重绘。
+  if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+    onVisibility = () => {
+      if (document.visibilityState === 'hidden') {
+        if (run.finished) return;
+        closeSource();
+        run.connection = 'paused';
+        paintConnection();
+        return;
+      }
+      if (run.connection === 'paused' && !run.finished) connect(run.lastSeq);
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+  }
 
   return {
     node: body,
     cleanup: () => {
       closeSource();
       stopTimers();
+      if (onVisibility && typeof document !== 'undefined') document.removeEventListener('visibilitychange', onVisibility);
+      onVisibility = null;
     },
   };
 }

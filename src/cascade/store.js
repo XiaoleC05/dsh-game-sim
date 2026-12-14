@@ -54,7 +54,20 @@ async function writeJsonAtomic(path, value) {
   await mkdir(dirname(path), { recursive: true });
   const tmp = path + '.' + shortRandom() + '.tmp';
   await writeFile(tmp, JSON.stringify(value, null, 2), 'utf8');
-  await rename(tmp, path);
+  // Windows 上目标被并发读句柄短暂占用时 rename 会 EPERM/EBUSY，退避重试而不是整局失败。
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      await rename(tmp, path);
+      return;
+    } catch (error) {
+      const code = String(error?.code ?? '');
+      if (attempt >= 6 || !['EPERM', 'EBUSY', 'EACCES', 'ENOTEMPTY'].includes(code)) {
+        await rm(tmp, { force: true }).catch(() => {});
+        throw error;
+      }
+      await new Promise((resolve) => setTimeout(resolve, 10 * (attempt + 1)));
+    }
+  }
 }
 
 async function appendJsonLine(path, value) {
@@ -193,7 +206,7 @@ export function createStore(options = {}) {
         if (!seqCache.has(path)) seqCache.set(path, (await readJsonLines(path)).length);
         const seq = seqCache.get(path) + 1;
         seqCache.set(path, seq);
-        const record = { seq, ts: clock().getTime(), roundId, ...event };
+        const record = { seq, ts: clock().getTime(), taskId, roundId, ...event };
         await appendJsonLine(path, record);
         return record;
       });
@@ -226,6 +239,8 @@ export function createStore(options = {}) {
       const dir = roundDir(taskId, roundId);
       const events = await readJsonLines(join(dir, 'trace.jsonl'));
       if (events.length === 0) return null;
+      // 还在跑的轨迹不折叠：半成品快照写回去会盖掉引擎随后落的最终快照。
+      if (!events.some((row) => row?.type === 'round.end')) return null;
       const replays = await readJsonLines(join(dir, 'replay.jsonl'));
       const task = await readJson(join(taskDir(taskId), 'task.json'), null);
       const start = events.find((row) => row?.type === 'round.start');
@@ -271,7 +286,8 @@ export function createStore(options = {}) {
         const rows = [];
         for (const dirent of dirents) {
           if (!dirent.isDirectory()) continue;
-          const snapshot = await store.readSnapshot(taskId, dirent.name);
+          // 列表只要状态与序号，读缓存即可；别为每行触发一次事件流折叠。
+        const snapshot = await readJson(join(taskDir(taskId), 'rounds', dirent.name, 'snapshot.json'), null);
           rows.push({
             roundId: dirent.name,
             status: snapshot?.status ?? 'running',
