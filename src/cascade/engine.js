@@ -79,6 +79,37 @@ function statusOfEnvelope(envelope, role) {
   return NODE_STATUS.PASS;
 }
 
+/** 改了这些字段，前序节点的提示词就失效了，复用会拿旧材料审新问题。 */
+const PROMPT_PATHS = Object.freeze(['question', 'constraints', 'skillId', 'skillOverride']);
+
+/**
+ * 决定分叉能复用哪些节点。只有分叉点之前、已完成、且提示词没被补丁改掉的节点才算。
+ * @returns {{nodes: object[], reused: string[], reason: string}}
+ */
+export function planForkReuse(source, fromNode, changes, queue) {
+  const nodes = Array.isArray(source?.nodes) ? source.nodes : [];
+  if (!fromNode) return { nodes: [], reused: [], reason: '未指定分叉节点，整链重跑' };
+  const cut = nodes.find((run) => run.nodeId === fromNode);
+  if (!cut) return { nodes: [], reused: [], reason: '分叉节点不在原轨迹里：' + fromNode };
+  const invalidated = (changes ?? []).filter((change) => PROMPT_PATHS.includes(change.path)).map((change) => change.path);
+  if (invalidated.length > 0) {
+    return { nodes: [], reused: [], reason: '补丁改了' + invalidated.join('、') + '，前序提示词已失效，整链重跑' };
+  }
+  const allowed = new Set((queue ?? []).map((node) => node.nodeId));
+  const before = nodes.filter(
+    (run) => Number(run.order) < Number(cut.order)
+      && [NODE_STATUS.PASS, NODE_STATUS.DISAGREE].includes(run.status)
+      && (allowed.size === 0 || allowed.has(run.nodeId)),
+  );
+  return {
+    nodes: before.map((run) => ({ ...run })),
+    reused: before.map((run) => run.nodeId),
+    reason: before.length > 0
+      ? '复用 ' + before.map((run) => run.nodeId).join('、') + ' 的已完成产物，未重新请求模型'
+      : '分叉点之前没有可复用的已完成节点',
+  };
+}
+
 /**
  * @param {{ store: object, gateway: object, now?: () => Date, onEvent?: (event: object) => void }} options
  */
@@ -222,9 +253,9 @@ export function createEngine(options = {}) {
     return nodeRun;
   }
 
-  function budgetSnapshot(budget) {
+  function budgetSnapshot(budget, reusedTokens = 0) {
     const snapshot = budget.snapshot();
-    return { usedTokens: snapshot.usedTokens, limit: snapshot.limit, truncated: false, savedTokens: 0 };
+    return { usedTokens: snapshot.usedTokens, limit: snapshot.limit, truncated: false, savedTokens: 0, reusedTokens };
   }
 
   /**
@@ -241,7 +272,10 @@ export function createEngine(options = {}) {
     const existing = input.existing ?? null;
     const kind = input.kind ?? 'r1';
     const roundId = existing?.roundId ?? newRoundId(task.id, kind);
-    const nodes = existing ? existing.nodes.map((run) => ({ ...run })) : [];
+    // retry 复用整条已完成轨迹；fork 只复用分叉点之前的节点，roundId 仍是新的。
+    const seed = existing ? existing.nodes : (input.reuseNodes ?? []);
+    const nodes = seed.map((run) => ({ ...run }));
+    const reusedTokens = (input.reuseNodes ?? []).reduce((sum, run) => sum + Number(run.tokens?.total ?? 0), 0);
     const budget = createBudget({ limit: task.limits?.tokenLimit });
     for (const run of nodes) budget.charge(run.nodeId, run.tokens?.total ?? 0);
 
@@ -259,13 +293,14 @@ export function createEngine(options = {}) {
       parentRoundId: existing?.parentRoundId ?? input.parentRoundId ?? null,
       forkFromNode: existing?.forkFromNode ?? input.forkFromNode ?? null,
       forkChanges: existing?.forkChanges ?? input.forkChanges ?? [],
+      forkReuse: existing?.forkReuse ?? input.forkReuse ?? null,
       nodes,
       earlyStop: false,
       judgeEntered: false,
       skipped: [],
       rerunRequested: false,
       rerunCount: Number(existing?.rerunCount ?? input.rerunCount ?? 0),
-      budget: budgetSnapshot(budget),
+      budget: budgetSnapshot(budget, reusedTokens),
       final: null,
       evidence: null,
       tree: null,
@@ -281,6 +316,7 @@ export function createEngine(options = {}) {
       parentRoundId: state.parentRoundId,
       forkFromNode: state.forkFromNode,
       forkChanges: state.forkChanges,
+      forkReuse: state.forkReuse,
       queue: describeQueue(queue),
       skill: { id: skill.id, name: skill.name, customized: Boolean(skill.customized) },
       blind: Boolean(task.limits?.blind),
@@ -422,7 +458,7 @@ export function createEngine(options = {}) {
 
     // ---- 合成 ----
     state.status = paused ? 'paused' : 'done';
-    state.budget = { ...budget.snapshot(), truncated, savedTokens: 0 };
+    state.budget = { ...budget.snapshot(), truncated, savedTokens: 0, reusedTokens };
 
     if (state.earlyStop) {
       const proposerRun = state.nodes.find((run) => run.role === NODE_ROLE.PROPOSER);
@@ -472,7 +508,7 @@ export function createEngine(options = {}) {
         state.evidence = applyFixPass(state.evidence, fix.cleaned);
         state.final = { ...state.final, body: (state.final.body ?? '') + '\n\n【补写】\n' + String(fix.cleaned).trim() };
         state.fixPasses = (state.evidence.fixPasses ?? 0);
-        state.budget = { ...budget.snapshot(), truncated, savedTokens: state.budget.savedTokens };
+        state.budget = { ...budget.snapshot(), truncated, savedTokens: state.budget.savedTokens, reusedTokens };
       }
     }
 
@@ -576,26 +612,29 @@ export function createEngine(options = {}) {
       return result;
     },
 
-    /** 从已完成节点分叉：新轨迹编号，原轨迹保留。 */
+    /** 从已完成节点分叉：新轨迹编号，原轨迹保留，分叉点之前的产物直接复用。 */
     async fork(task, input = {}) {
       const source = await store.readSnapshot(task.id, input.roundId);
       if (!source) throw new Error(ERRORS.UNKNOWN_ROUND + '：' + input.roundId);
       const { task: patched, changes } = applyPatch(task, input.patch ?? {});
       const verdict = validateQueue(patched.queue);
       if (!verdict.ok) throw new Error(verdict.message);
+      const reuse = planForkReuse(source, input.fromNode ?? null, changes, patched.queue);
       const result = await execute({
         task: patched,
         kind: 'fork',
         parentRoundId: input.roundId,
         forkFromNode: input.fromNode ?? null,
         forkChanges: changes,
+        forkReuse: { reused: reuse.reused, reason: reuse.reason },
+        reuseNodes: reuse.nodes,
         rerunCount: 0,
         signal: input.signal,
         onDelta: input.onDelta,
       });
       await store.appendEvent(task.id, result.roundId, {
         type: EVENT.FORKED,
-        payload: { from: input.roundId, fromNode: input.fromNode ?? null, changes },
+        payload: { from: input.roundId, fromNode: input.fromNode ?? null, changes, reused: reuse.reused, reason: reuse.reason },
       });
       await store.updateTask(task.id, {
         status: result.status === 'done' ? TASK_STATUS.DONE : TASK_STATUS.PAUSED,

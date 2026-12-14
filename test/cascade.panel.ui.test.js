@@ -36,6 +36,8 @@ const BROWSER_FILES = [
 class FakeNode {
   constructor(tag) {
     this.tagName = String(tag).toUpperCase();
+    // dom.js 的 append 靠 nodeType 区分元素与文本；缺了它会把子元素 stringify 掉。
+    this.nodeType = 1;
     this.attributes = {};
     this.children = [];
     this.style = {};
@@ -53,7 +55,16 @@ class FakeNode {
     delete this.attributes[key];
   }
   append(...kids) {
-    for (const kid of kids) if (kid) this.children.push(kid);
+    for (const kid of kids) {
+      if (kid === null || kid === undefined || kid === false || kid === '') continue;
+      if (typeof kid === 'object') {
+        this.children.push(kid);
+        continue;
+      }
+      const text = new FakeNode('#text');
+      text.textContent = String(kid);
+      this.children.push(text);
+    }
   }
   appendChild(kid) {
     this.append(kid);
@@ -63,8 +74,16 @@ class FakeNode {
     this.children = kids.filter(Boolean);
   }
   remove() {}
-  addEventListener() {}
+  addEventListener(name, fn) {
+    if (typeof fn !== 'function') return;
+    this._listeners = this._listeners ?? {};
+    this._listeners[name] = [...(this._listeners[name] ?? []), fn];
+  }
   removeEventListener() {}
+  /** 测试用：触发已登记的事件，验证按钮真的接上了处理函数。 */
+  dispatch(name) {
+    for (const fn of this._listeners?.[name] ?? []) fn({ target: this, currentTarget: this });
+  }
   querySelector() {
     return null;
   }
@@ -112,6 +131,120 @@ function texts(node, out = []) {
   for (const kid of node.children ?? []) texts(kid, out);
   return out;
 }
+
+/** 深度优先找第一个文本命中的节点。 */
+function findNode(node, predicate) {
+  if (!node || typeof node !== 'object') return null;
+  if (predicate(node)) return node;
+  for (const kid of node.children ?? []) {
+    const hit = findNode(kid, predicate);
+    if (hit) return hit;
+  }
+  return null;
+}
+
+test('回放视图：真实提示与原始响应按需加载，失败只降级该卡片', async () => {
+  const undo = installDom();
+  try {
+    const view = await import('../src/cascade/panel/views/replay.js');
+    const round = {
+      roundId: 'task-x-r1-abc',
+      kind: 'r1',
+      status: 'done',
+      createdAt: '2026-12-15T00:00:00.000Z',
+      earlyStop: true,
+      judgeEntered: false,
+      nodes: [{ nodeId: 'M1', role: 'proposer', status: 'pass', modelId: 'a', tokens: { total: 10 }, latencyMs: 5 }],
+      timeline: [{ nodeId: 'M1', role: 'proposer', modelId: 'a', status: 'pass', tokens: 10, latencyMs: 5 }],
+    };
+    let replayCalls = 0;
+    let failNext = true;
+    const ctx = {
+      state: { taskId: 'task-x', roundId: round.roundId, nodeId: '' },
+      navigate() {},
+      setContext() {},
+      notice() {},
+      getBootstrap: async () => ({ skills: [] }),
+      get: async (path) => {
+        if (path.endsWith('/replay')) {
+          replayCalls += 1;
+          if (failNext) throw new Error('回放缓存读不到');
+          return { ok: true, replay: [{ nodeId: 'M1', role: 'proposer', ok: true, prompt: '完整提示词正文', raw: '原始响应正文', cleaned: '原始响应正文', tokens: { total: 10 }, latencyMs: 5, attempts: [] }] };
+        }
+        return { ok: true, task: { id: 'task-x', title: '回放测试', latestRoundId: round.roundId }, rounds: [round] };
+      },
+    };
+    const rendered = await view.render(ctx);
+    assert.equal(replayCalls, 0, '不点按钮就不该发回放请求');
+    const all = texts(rendered.node).join('|');
+    assert.match(all, /真实提示与原始响应/);
+
+    const loadBtn = findNode(rendered.node, (node) => node.tagName === 'BUTTON' && String(node.textContent) === '载入回放缓存');
+    assert.ok(loadBtn, '必须有载入按钮');
+    loadBtn.dispatch('click');
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.match(texts(rendered.node).join('|'), /回放缓存读不到/, '失败要就地显示并可重试');
+
+    failNext = false;
+    const retryBtn = findNode(rendered.node, (node) => node.tagName === 'BUTTON' && String(node.textContent) === '重试');
+    assert.ok(retryBtn, '失败卡片必须自带重试入口');
+    retryBtn.dispatch('click');
+    await new Promise((resolve) => setImmediate(resolve));
+    const after = texts(rendered.node).join('|');
+    assert.match(after, /完整提示词正文/);
+    assert.match(after, /原始响应正文/);
+    assert.equal(replayCalls, 2);
+    rendered.cleanup?.();
+  } finally {
+    undo();
+  }
+});
+
+test('轨迹视图：分叉表单能换模型，并提前说明会不会整链重跑', async () => {
+  const undo = installDom();
+  try {
+    const view = await import('../src/cascade/panel/views/trace.js');
+    const round = {
+      roundId: 'task-y-r1-abc',
+      kind: 'r1',
+      status: 'done',
+      createdAt: '2026-12-15T00:00:00.000Z',
+      earlyStop: true,
+      judgeEntered: false,
+      nodes: [
+        { nodeId: 'M1', role: 'proposer', status: 'pass', order: 0, modelId: 'a', tokens: { total: 10 }, latencyMs: 1, issues: [] },
+        { nodeId: 'M2', role: 'reviewer', status: 'pass', order: 1, modelId: 'b', tokens: { total: 10 }, latencyMs: 1, issues: [] },
+        { nodeId: 'M3', role: 'reviewer', status: 'pass', order: 2, modelId: 'c', tokens: { total: 10 }, latencyMs: 1, issues: [] },
+      ],
+      timeline: [],
+      evidence: { issues: [], closure: { rate: null } },
+      diffs: { adjacent: [], headTail: null, crossAvailable: [] },
+    };
+    const ctx = {
+      state: { taskId: 'task-y', roundId: round.roundId, nodeId: 'M3' },
+      navigate() {},
+      setContext() {},
+      notice() {},
+      getBootstrap: async () => ({ skills: [{ id: 'arch-review', name: '软件架构评审' }], pool: [{ modelId: 'a', label: 'A' }, { modelId: 'b', label: 'B' }, { modelId: 'c', label: 'C' }, { modelId: 'z', label: 'Z' }] }),
+      get: async () => ({
+        ok: true,
+        task: { id: 'task-y', title: '分叉测试', question: '原问题', constraints: ['约束一'], skillId: 'arch-review', latestRoundId: round.roundId, queue: [{ modelId: 'a' }, { modelId: 'b' }, { modelId: 'c' }], limits: { tokenLimit: 120000 }, canWrite: true },
+        rounds: [round],
+      }),
+      post: async () => ({ ok: true, round: { roundId: 'task-y-fork-abc' } }),
+    };
+    const rendered = await view.render(ctx);
+    const all = texts(rendered.node).join('|');
+    assert.match(all, /将复用 M1、M2 的已完成产物/, '默认对准 M3，应提示复用前两个节点');
+    assert.match(all, /换模型或改 Token 警戒线/);
+
+    const m1Select = findNode(rendered.node, (node) => node.tagName === 'SELECT' && node.attributes['aria-label'] === 'M1 模型');
+    assert.ok(m1Select, '分叉表单必须能改每个节点的模型');
+    rendered.cleanup?.();
+  } finally {
+    undo();
+  }
+});
 
 test('面板静态资源：零 node:*、零外部依赖、零 innerHTML', async () => {
   for (const file of BROWSER_FILES) {

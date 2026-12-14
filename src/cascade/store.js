@@ -9,13 +9,17 @@ import { mkdir, readFile, readdir, rename, rm, stat, writeFile, appendFile } fro
 import { dirname, join, resolve, sep } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { SCHEMA_VERSION } from './shared/constants.js';
+import { foldSnapshot } from './snapshot.js';
 
 const ID_PATTERN = /^[A-Za-z0-9._-]{1,120}$/;
 
 function assertId(value, label) {
   const text = String(value ?? '');
   if (!ID_PATTERN.test(text) || text === '.' || text === '..') {
-    throw new Error(label + ' 不合法：' + text.slice(0, 40));
+    // 带上 400：路径参数写错是客户端问题，不该在面板上显示成服务端 500。
+    const error = new Error(label + ' 不合法：' + text.slice(0, 40));
+    error.status = 400;
+    throw error;
   }
   return text;
 }
@@ -205,8 +209,36 @@ export function createStore(options = {}) {
       return join(roundDir(taskId, roundId), 'snapshot.json');
     },
 
+    /** 缓存缺失或写坏时从事件流重建；重建结果写回，下次直接命中。 */
     async readSnapshot(taskId, roundId) {
-      return readJson(join(roundDir(taskId, roundId), 'snapshot.json'), null);
+      const path = join(roundDir(taskId, roundId), 'snapshot.json');
+      const cached = await readJson(path, null);
+      // 只按「读不出对象」判损坏：字段精简但能解析的快照仍是有效缓存。
+      if (cached && typeof cached === 'object' && !Array.isArray(cached)) return cached;
+      return store.rebuildSnapshot(taskId, roundId);
+    },
+
+    /**
+     * 折叠 trace.jsonl + replay.jsonl 重建快照。不请求模型。
+     * 事件流为空或没有 round.start 时返回 null —— 这轮确实没跑过。
+     */
+    async rebuildSnapshot(taskId, roundId) {
+      const dir = roundDir(taskId, roundId);
+      const events = await readJsonLines(join(dir, 'trace.jsonl'));
+      if (events.length === 0) return null;
+      const replays = await readJsonLines(join(dir, 'replay.jsonl'));
+      const task = await readJson(join(taskDir(taskId), 'task.json'), null);
+      const start = events.find((row) => row?.type === 'round.start');
+      const parentId = start?.payload?.parentRoundId;
+      let parentIndex = 0;
+      if (parentId) {
+        // 只读父缓存，不递归重建：父轨迹坏了不该拖垮子轨迹。
+        const parent = await readJson(join(roundDir(taskId, parentId), 'snapshot.json'), null);
+        parentIndex = Number(parent?.index ?? 0) || 0;
+      }
+      const snapshot = foldSnapshot({ events, replays, task, roundId, parentIndex });
+      if (snapshot) await writeJsonAtomic(join(dir, 'snapshot.json'), snapshot);
+      return snapshot;
     },
 
     async writeReport(taskId, roundId, text) {
@@ -239,7 +271,7 @@ export function createStore(options = {}) {
         const rows = [];
         for (const dirent of dirents) {
           if (!dirent.isDirectory()) continue;
-          const snapshot = await readJson(join(taskDir(taskId), 'rounds', dirent.name, 'snapshot.json'), null);
+          const snapshot = await store.readSnapshot(taskId, dirent.name);
           rows.push({
             roundId: dirent.name,
             status: snapshot?.status ?? 'running',

@@ -12,6 +12,7 @@ import {
   el,
   emptyState,
   errorBox,
+  loading,
   msText,
   selectControl,
   table,
@@ -87,6 +88,54 @@ function statesAt(timeline, steps, cursor) {
     }
   }
   return { rows, current };
+}
+
+/** 一个节点的真实提示与原始响应。默认折叠，展开才看长文。 */
+function replayEntry(row) {
+  const model = row.usedModelId ?? row.requestedModelId ?? '未记录';
+  const attempts = Array.isArray(row.attempts) ? row.attempts : [];
+  return el(
+    'details',
+    { class: 'entry' },
+    el(
+      'summary',
+      {},
+      el('span', { class: 'mono', text: row.nodeId }),
+      badge(ROLE_LABEL[row.role] ?? row.role ?? '节点', 'info'),
+      row.ok ? badge('成功', 'ok') : badge('失败', 'bad'),
+      row.viaFallback ? badge('走了备选模型', 'warn') : null,
+      el('span', { class: 'hint', text: model + ' · ' + msText(row.latencyMs) + ' · Token ' + tokenText(row.tokens?.total) }),
+    ),
+    el(
+      'div',
+      { class: 'entry-body' },
+      el('span', { class: 'field-label', text: '送进模型的完整提示' }),
+      el('pre', { class: 'plain', text: row.prompt || '（空）' }),
+      el('span', { class: 'field-label', text: '模型原始响应（清洗前）' }),
+      el('pre', { class: 'plain', text: row.raw || '（空）' }),
+      row.cleaned && row.cleaned !== row.raw
+        ? [
+            el('span', { class: 'field-label', text: '预清洗后文本' }),
+            el('pre', { class: 'plain', text: row.cleaned }),
+          ]
+        : null,
+      attempts.length > 0
+        ? [
+            el('span', { class: 'field-label', text: '尝试记录（' + attempts.length + ' 次）' }),
+            table(
+              ['#', '模型', 'HTTP', '耗时', '错误'],
+              attempts.map((item) => [
+                String(item.attempt ?? '—'),
+                String(item.modelId ?? '—'),
+                String(item.httpStatus ?? '—'),
+                msText(item.ms),
+                item.error ? String(item.error) : '—',
+              ]),
+            ),
+          ]
+        : null,
+    ),
+  );
 }
 
 export async function render(ctx) {
@@ -233,6 +282,26 @@ export async function render(ctx) {
     }
   }
 
+  // 回放缓存按需加载：不点就不发请求，失败只降级这张卡片。
+  const replayDataRegion = el('div', { class: 'stack' }, el('p', { class: 'hint', text: '点上面的按钮读取该轨迹落盘的完整提示与原始响应。' }));
+  async function loadReplayData() {
+    replayDataRegion.replaceChildren(loading('正在读取回放缓存…'));
+    try {
+      const payload = await ctx.get(
+        '/tasks/' + encodeURIComponent(taskId) + '/rounds/' + encodeURIComponent(roundId) + '/replay',
+      );
+      if (!payload.ok) throw new Error(payload.message ?? '回放缓存读取失败');
+      const rows = Array.isArray(payload.replay) ? payload.replay : [];
+      if (rows.length === 0) {
+        replayDataRegion.replaceChildren(el('p', { class: 'hint', text: '这条轨迹没有回放记录：节点未执行，或缓存文件缺失。' }));
+        return;
+      }
+      replayDataRegion.replaceChildren(...rows.map(replayEntry));
+    } catch (error) {
+      replayDataRegion.replaceChildren(errorBox(error.message, () => loadReplayData()));
+    }
+  }
+
   const roundTable = table(
     ['轨迹', '类型', '状态', '早停', '裁决', '节点数', '创建时间', ''],
     rounds.map((item) => [
@@ -257,6 +326,16 @@ export async function render(ctx) {
     node: el(
       'div',
       { class: 'stack' },
+      round.rebuilt
+        ? el(
+            'div',
+            { class: 'banner banner-warn', role: 'status' },
+            el('p', { class: 'banner-text', text: '快照缓存缺失或损坏，本条轨迹已由 trace.jsonl + replay.jsonl 重建，未重新请求模型。' }),
+          )
+        : null,
+      round.forkReuse?.reason
+        ? el('div', { class: 'banner banner-ok', role: 'status' }, el('p', { class: 'banner-text', text: '分叉复用：' + round.forkReuse.reason }))
+        : null,
       card(
         task.title || '回放',
         {
@@ -288,6 +367,14 @@ export async function render(ctx) {
         progress,
         stageRegion,
         el('div', { class: 'stack' }, el('span', { class: 'field-label', text: '步骤' }), logRegion),
+      ),
+      card(
+        '真实提示与原始响应',
+        {
+          subtitle: '读 replay.jsonl：当时真正送进模型的提示、拿回来的原始文本、每次尝试。不重新请求模型。',
+          actions: [button('载入回放缓存', () => loadReplayData(), { variant: 'btn-small' })],
+        },
+        replayDataRegion,
       ),
       card(
         'Markdown 报告',
