@@ -50,17 +50,22 @@ export function scoreCase(caseDef, evidence = {}) {
 /** 一组用例的汇总。不适用的比率不进平均。 */
 export function aggregateGroup(rows) {
   const usable = rows.filter(Boolean);
-  const average = (key) => {
-    const values = usable.map((row) => row[key]).filter((value) => value !== null && value !== undefined && Number.isFinite(value));
-    if (values.length === 0) return null;
-    return Number((values.reduce((sum, value) => sum + value, 0) / values.length).toFixed(4));
+  const mean = (values) => {
+    const finite = values.filter((value) => value !== null && value !== undefined && Number.isFinite(value));
+    if (finite.length === 0) return null;
+    return Number((finite.reduce((sum, value) => sum + value, 0) / finite.length).toFixed(4));
   };
+  // 检出率与抑制率在 row.score 里，耗时与 Token 在 row 顶层。
+  // 取错层级会让这两项永远算成「不适用」，评测的头号指标静默失效。
+  const average = (key) => mean(usable.map((row) => row[key]));
+  const averageScore = (key) => mean(usable.map((row) => row.score?.[key]));
+  const missingScore = (key) => usable.filter((row) => row.score?.[key] === null || row.score?.[key] === undefined).length;
   const metricRows = usable.map((row) => row.metrics).filter(Boolean);
   const runtime = aggregateMetrics(metricRows);
   return {
     count: usable.length,
-    detectionRate: average('detectionRate'),
-    suppressionRate: average('suppressionRate'),
+    detectionRate: averageScore('detectionRate'),
+    suppressionRate: averageScore('suppressionRate'),
     closureRate: runtime.closureRate,
     savedTokenRate: runtime.savedTokenRate,
     passRate: runtime.passRate,
@@ -68,8 +73,8 @@ export function aggregateGroup(rows) {
     avgLatencyMs: average('latencyMs'),
     avgTokens: average('tokens'),
     notApplicable: {
-      detectionRate: usable.filter((row) => row.detectionRate === null).length,
-      suppressionRate: usable.filter((row) => row.suppressionRate === null).length,
+      detectionRate: missingScore('detectionRate'),
+      suppressionRate: missingScore('suppressionRate'),
       closureRate: usable.filter((row) => !row.metrics || row.metrics.closureRate === null).length,
       savedTokenRate: usable.filter((row) => !row.metrics || row.metrics.savedTokenRate === null).length,
     },
@@ -110,6 +115,10 @@ export function buildExperimentReport(result) {
       result.finishedAt,
   );
   lines.push('');
+  if (String(result.config?.channel ?? '') === 'sim') {
+    lines.push('> **离线模拟通道：以下所有数值由用例标注驱动，只证明管线与指标口径能跑通，不代表任何真实模型水平。换真实通道后必须重跑。**');
+    lines.push('');
+  }
 
   lines.push('## 1 三组对照');
   lines.push('');
@@ -185,6 +194,17 @@ export function buildExperimentReport(result) {
   lines.push('- 幻觉抑制率只看终稿：预埋说法在终稿中再次出现即算未抑制。');
   lines.push('- 第 1 组没有审查节点，闭环率与早停节省率记不适用，汇总时跳过。');
   lines.push('- 离线模拟通道只用于验证流程与口径；换成真实模型后必须重跑并在说明书中注明通道。');
+  lines.push('');
+  lines.push('## 5 统计效力');
+  lines.push('');
+  const caseCount = Number(result.config?.caseCount ?? 0);
+  const channel = String(result.config?.channel ?? 'unknown');
+  lines.push('- 本次用例数 ' + caseCount + '，队列长度 ' + (result.config?.queueLength ?? '—') + '，通道 ' + channel + '，队列来源 ' + (result.config?.queueSource ?? '未记录') + '。');
+  lines.push('- 每场景 ' + Math.round(caseCount / 4) + ' 例左右。这个量级只够证明管线可跑与口径成立，**不足以下统计结论**：组间差值可能来自用例抽样噪声，不要据此宣称某种机制「显著更好」。');
+  lines.push('- 要下结论需要：扩大用例规模、固定随机种子重复多轮、报告置信区间，并在真实通道上重跑。');
+  if (channel === 'sim') {
+    lines.push('- **本次为离线模拟通道：所有数值由用例标注驱动，不代表任何真实模型水平。**');
+  }
   lines.push('');
   return lines.join('\n');
 }
