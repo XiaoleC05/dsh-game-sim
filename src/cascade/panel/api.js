@@ -172,6 +172,8 @@ export function createCascadeHandler(options = {}) {
       parentRoundId: snapshot.parentRoundId,
       forkFromNode: snapshot.forkFromNode,
       forkChanges: snapshot.forkChanges,
+      forkReuse: snapshot.forkReuse ?? null,
+      rebuilt: Boolean(snapshot.rebuilt),
       status: snapshot.status,
       earlyStop: snapshot.earlyStop,
       judgeEntered: snapshot.judgeEntered,
@@ -293,6 +295,39 @@ export function createCascadeHandler(options = {}) {
     });
     await auditEvent(store, 'report.exported', { taskId, roundId, by: session.id });
     return { ok: true, status: 200, markdown: text, filename: roundId + '.md' };
+  }
+
+  /** 回放数据：每节点当时真正送进去的提示与拿回来的原始响应，只读落盘文件。 */
+  async function replayOf(session, taskId, roundId) {
+    const task = await readTaskOrThrow(taskId);
+    assertRead(session, task);
+    const rows = await store.readReplay(taskId, roundId);
+    if (rows.length === 0) {
+      const snapshot = await store.readSnapshot(taskId, roundId);
+      if (!snapshot) return { ok: false, status: 404, message: ERRORS.UNKNOWN_ROUND };
+    }
+    return {
+      ok: true,
+      status: 200,
+      roundId,
+      channel,
+      replay: rows.map((row) => ({
+        nodeId: row.nodeId,
+        role: row.role ?? null,
+        requestedModelId: row.requestedModelId ?? null,
+        usedModelId: row.usedModelId ?? null,
+        viaFallback: Boolean(row.usedModelId && row.requestedModelId && row.usedModelId !== row.requestedModelId),
+        prompt: row.prompt ?? '',
+        raw: row.raw ?? '',
+        cleaned: row.cleaned ?? '',
+        strategy: row.strategy ?? null,
+        attempts: row.attempts ?? [],
+        tokens: row.tokens ?? null,
+        latencyMs: row.latencyMs ?? 0,
+        ok: row.ok !== false,
+        at: row.at ?? row.ts ?? null,
+      })),
+    };
   }
 
   /** 轨迹追问：只引用已落盘的信封、溯源树和报告，不请求模型。 */
@@ -480,6 +515,13 @@ export function createCascadeHandler(options = {}) {
     const reportRoute = path.match(/^\/api\/tasks\/([^/]+)\/rounds\/([^/]+)\/report$/);
     if (req.method === 'GET' && reportRoute) {
       const outcome = await reportOf(session, decodeURIComponent(reportRoute[1]), decodeURIComponent(reportRoute[2]));
+      sendJson(res, outcome.status ?? 200, outcome);
+      return undefined;
+    }
+
+    const replayRoute = path.match(/^\/api\/tasks\/([^/]+)\/rounds\/([^/]+)\/replay$/);
+    if (req.method === 'GET' && replayRoute) {
+      const outcome = await replayOf(session, decodeURIComponent(replayRoute[1]), decodeURIComponent(replayRoute[2]));
       sendJson(res, outcome.status ?? 200, outcome);
       return undefined;
     }

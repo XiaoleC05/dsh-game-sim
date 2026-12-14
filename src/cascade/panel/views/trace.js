@@ -12,6 +12,7 @@ import {
   emptyState,
   errorBox,
   field,
+  inputControl,
   msText,
   percent,
   selectControl,
@@ -87,7 +88,10 @@ export async function render(ctx) {
     question: task.question ?? '',
     constraints: (task.constraints ?? []).join('\n'),
     skillId: task.skillId ?? '',
+    queue: (task.queue ?? []).map((node) => ({ modelId: node.modelId ?? '', fallbackModelId: node.fallbackModelId ?? '' })),
+    tokenLimit: Number(task.limits?.tokenLimit ?? 120000),
   };
+  const pool = bootstrap?.pool ?? [];
 
   function nodeOf(nodeId) {
     return (round.nodes ?? []).find((item) => item.nodeId === nodeId) ?? null;
@@ -303,6 +307,30 @@ export async function render(ctx) {
     evidenceRegion.replaceChildren(...children.filter(Boolean));
   }
 
+  const reuseHint = el('p', { class: 'hint', role: 'status' });
+
+  /** 提前告诉用户这次分叉会不会重跑整链，别等跑完才发现 token 白花了。 */
+  function paintReuseHint() {
+    const promptChanged = forkState.question.trim() !== String(task.question ?? '').trim()
+      || forkState.constraints.split('\n').map((line) => line.trim()).filter(Boolean).join('|') !== (task.constraints ?? []).join('|')
+      || (forkState.skillId && forkState.skillId !== task.skillId);
+    if (!forkState.fromNode) {
+      reuseHint.textContent = '未指定分叉节点：整链从 M1 重跑。';
+      return;
+    }
+    if (promptChanged) {
+      reuseHint.textContent = '改了问题/约束/技能：前序提示词失效，整链从 M1 重跑。';
+      return;
+    }
+    const cut = (round.nodes ?? []).find((node) => node.nodeId === forkState.fromNode);
+    const before = (round.nodes ?? []).filter(
+      (node) => Number(node.order ?? 0) < Number(cut?.order ?? 0) && ['pass', 'disagree'].includes(node.status),
+    );
+    reuseHint.textContent = before.length > 0
+      ? '将复用 ' + before.map((node) => node.nodeId).join('、') + ' 的已完成产物，只重跑 ' + forkState.fromNode + ' 及之后。'
+      : '分叉点之前没有已完成节点，整链重跑。';
+  }
+
   function paintFork() {
     const nodeOptions = [
       { value: '', label: '不指定（从首个节点分叉）' },
@@ -311,6 +339,20 @@ export async function render(ctx) {
         label: node.nodeId + '（' + (ROLE_LABEL[node.role] ?? node.role) + '，' + (STATUS_LABEL[node.status] ?? node.status) + '）',
       })),
     ];
+    const modelOptions = pool.map((item) => ({ value: item.modelId, label: item.label + ' · ' + item.modelId }));
+    const queueRows = forkState.queue.map((row, index) => {
+      const role = index === 0 ? '提案' : index === forkState.queue.length - 1 ? '裁决' : '审查';
+      const options = modelOptions.some((option) => option.value === row.modelId)
+        ? modelOptions
+        : [{ value: row.modelId, label: row.modelId }, ...modelOptions];
+      return field(
+        'M' + (index + 1) + '（' + role + '）',
+        selectControl(options, row.modelId, (value) => {
+          forkState.queue[index].modelId = value;
+          paintReuseHint();
+        }, { 'aria-label': 'M' + (index + 1) + ' 模型' }),
+      );
+    });
     forkRegion.replaceChildren(
       el(
         'div',
@@ -319,6 +361,7 @@ export async function render(ctx) {
           '从哪个节点分叉',
           selectControl(nodeOptions, forkState.fromNode ?? '', (value) => {
             forkState.fromNode = value;
+            paintReuseHint();
           }, { 'aria-label': '分叉来源节点' }),
           '分叉会生成新轨迹，原轨迹保留不动。',
         ),
@@ -329,6 +372,7 @@ export async function render(ctx) {
             forkState.skillId,
             (value) => {
               forkState.skillId = value;
+              paintReuseHint();
             },
             { 'aria-label': '分叉使用的技能' },
           ),
@@ -341,6 +385,7 @@ export async function render(ctx) {
           rows: 3,
           onInput: (value) => {
             forkState.question = value;
+            paintReuseHint();
           },
         }),
       ),
@@ -351,11 +396,26 @@ export async function render(ctx) {
           rows: 3,
           onInput: (value) => {
             forkState.constraints = value;
+            paintReuseHint();
           },
         }),
       ),
+      el('details', { class: 'entry' },
+        el('summary', {}, '换模型或改 Token 警戒线（只改这些才能复用前序节点）'),
+        el('div', { class: 'entry-body' },
+          el('div', { class: 'grid-2' }, queueRows),
+          field('Token 警戒线', inputControl({
+            value: String(forkState.tokenLimit),
+            type: 'number',
+            min: '100',
+            onInput: (value) => { forkState.tokenLimit = Number(value) || 120000; },
+          })),
+        ),
+      ),
+      reuseHint,
       el('div', { class: 'row' }, button('提交分叉', () => submitFork(), { variant: 'btn-primary' })),
     );
+    paintReuseHint();
   }
 
   async function submitFork() {
@@ -369,8 +429,12 @@ export async function render(ctx) {
       .filter(Boolean);
     if (JSON.stringify(constraints) !== JSON.stringify(task.constraints ?? [])) patch.constraints = constraints;
     if (forkState.skillId && forkState.skillId !== task.skillId) patch.skillId = forkState.skillId;
+    const queue = forkState.queue.map((row) => ({ modelId: row.modelId, fallbackModelId: row.fallbackModelId || null }));
+    const originalQueue = (task.queue ?? []).map((node) => ({ modelId: node.modelId, fallbackModelId: node.fallbackModelId ?? null }));
+    if (JSON.stringify(queue) !== JSON.stringify(originalQueue)) patch.queue = queue;
+    if (Number(forkState.tokenLimit) !== Number(task.limits?.tokenLimit ?? 120000)) patch.limits = { tokenLimit: Number(forkState.tokenLimit) };
     if (Object.keys(patch).length === 0) {
-      noticeRegion.replaceChildren(el('p', { class: 'hint', text: '没有改动：改问题、约束或技能其中一项再提交。' }));
+      noticeRegion.replaceChildren(el('p', { class: 'hint', text: '没有改动：改问题、约束、技能、队列或警戒线其中一项再提交。' }));
       return;
     }
     noticeRegion.replaceChildren(el('p', { class: 'hint', text: '正在提交分叉…' }));
