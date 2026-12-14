@@ -151,12 +151,12 @@ export function createEvalHarness(options = {}) {
     };
   }
 
-  async function runGroup(group, cases, runId) {
+  async function runGroup(group, cases, runId, report) {
     const picked = portFor(group);
     const gateway = createGateway({ port: picked.port, nodeTimeoutMs: limits.nodeTimeoutMs });
     const rows = [];
     for (const caseDef of cases) {
-      onProgress({ group: group.id, caseId: caseDef.id, channel: picked.mode });
+      report({ group: group.id, caseId: caseDef.id, channel: picked.mode });
       const outcome = group.mode === 'single'
         ? await runSingle(caseDef, group, gateway)
         : await runCascade(caseDef, group, gateway);
@@ -168,6 +168,7 @@ export function createEvalHarness(options = {}) {
         scenarioId: caseDef.scenarioId,
         channel: picked.mode,
         ok: outcome.ok,
+        taskId: outcome.task?.id ?? null,
         roundId: outcome.roundId,
         latencyMs: outcome.latencyMs,
         tokens: outcome.tokens,
@@ -198,15 +199,29 @@ export function createEvalHarness(options = {}) {
       const startedAt = new Date().toISOString();
       await mkdir(join(root, 'runs', runId), { recursive: true });
 
+      // 进度上报：面板要能显示「第几个 / 共几个」，而不是只看到一个转圈。
+      const withAblation = input.ablation !== false && wanted.some((group) => group.id === 'C');
+      const total = cases.length * wanted.length + (withAblation ? cases.length : 0);
+      const sink = typeof input.onProgress === 'function' ? input.onProgress : onProgress;
+      let completed = 0;
+      const emitProgress = (info) => {
+        completed += 1;
+        try {
+          sink({ ...info, completed, total, runId });
+        } catch {
+          // 进度回调失败不影响评测
+        }
+      };
+
       const groups = [];
       for (const group of wanted) {
-        groups.push(await runGroup(group, cases, runId));
+        groups.push(await runGroup(group, cases, runId, emitProgress));
       }
 
       let ablation = null;
-      if (input.ablation !== false && wanted.some((group) => group.id === 'C')) {
+      if (withAblation) {
         const baseline = groups.find((group) => group.id === 'C');
-        const variant = await runGroup(ABLATION_VARIANT, cases, runId);
+        const variant = await runGroup(ABLATION_VARIANT, cases, runId, emitProgress);
         ablation = { baseline, variant };
       }
 

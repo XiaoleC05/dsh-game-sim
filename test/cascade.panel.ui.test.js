@@ -27,6 +27,7 @@ const BROWSER_FILES = [
   'views/metrics.js',
   'views/replay.js',
   'views/eval.js',
+  'views/sharing.js',
   'charts/pipeline.js',
   'charts/waterfall.js',
   'charts/share.js',
@@ -92,6 +93,14 @@ class FakeNode {
   }
   get classList() {
     return { add() {}, remove() {}, toggle() {}, contains: () => false };
+  }
+  // 真实 DOM 上 disabled 是属性也是内容属性；桩要两边都反映，才能断言按钮可用性。
+  get disabled() {
+    return Object.prototype.hasOwnProperty.call(this.attributes, 'disabled');
+  }
+  set disabled(value) {
+    if (value) this.attributes.disabled = '';
+    else delete this.attributes.disabled;
   }
   get textContent() {
     if (this.children.length === 0) return this._text;
@@ -326,6 +335,267 @@ test('运行看板：中止要二次确认，逐字增量与连接状态真的�
   } finally {
     delete globalThis.EventSource;
     delete globalThis.history;
+    undo();
+  }
+});
+
+/** 内存版 sessionStorage：视图保存与上下文恢复都靠它。 */
+function installStorage() {
+  const map = new Map();
+  globalThis.sessionStorage = {
+    getItem: (key) => (map.has(key) ? map.get(key) : null),
+    setItem: (key, value) => map.set(key, String(value)),
+    removeItem: (key) => map.delete(key),
+  };
+  return () => {
+    delete globalThis.sessionStorage;
+  };
+}
+
+test('历史页：首屏给健康度汇总，删除要强确认，非所有者看不到删除入口', async () => {
+  const undo = installDom();
+  const undoStorage = installStorage();
+  const dels = [];
+  try {
+    const view = await import('../src/cascade/panel/views/history.js');
+    const tasks = [
+      { id: 'task-a', title: '甲任务', scenarioId: 'architecture', skillId: 'arch-review', space: 'private', owner: { id: 'me', name: '我' }, status: 'done', queueLength: 4, updatedAt: '2026-12-15T00:00:00Z', canWrite: true, latestRoundId: 'r1' },
+      { id: 'task-b', title: '乙任务', scenarioId: 'architecture', skillId: 'arch-review', space: 'public', owner: { id: 'other', name: '别人' }, status: 'paused', queueLength: 3, updatedAt: '2026-12-15T00:00:00Z', canWrite: false },
+    ];
+    const ctx = {
+      state: { taskId: '', roundId: '', nodeId: '', space: 'all' },
+      navigate() {}, setContext() {}, notice() {},
+      getBootstrap: async () => ({ scenarios: [{ id: 'architecture', name: '软件架构选型' }], skills: [{ id: 'arch-review', name: '软件架构评审' }] }),
+      get: async (path) => {
+        if (path.startsWith('/tasks?') || path === '/tasks') return { ok: true, tasks };
+        return { ok: true, markdown: '# 报告', filename: 'r1.md' };
+      },
+      del: async (path) => {
+        dels.push(path);
+        return { ok: true, deleted: true };
+      },
+    };
+    const rendered = await view.render(ctx);
+    const all = texts(rendered.node).join('|');
+    assert.match(all, /任务总数/);
+    assert.match(all, /需要处理/);
+    assert.match(all, /运行中/);
+    assert.match(all, /公共空间/);
+    assert.match(all, /私有 · 仅所有者与共享者/);
+    assert.match(all, /公共 · 所有人可读/);
+
+    const deleteButtons = [];
+    (function walk(node) {
+      if (!node || typeof node !== 'object') return;
+      if (node.tagName === 'BUTTON' && String(node.textContent) === '删除') deleteButtons.push(node);
+      for (const kid of node.children ?? []) walk(kid);
+    })(rendered.node);
+    assert.equal(deleteButtons.length, 1, '只有所有者的任务才出现删除入口');
+
+    deleteButtons[0].dispatch('click');
+    const confirmText = texts(rendered.node).join('|');
+    assert.match(confirmText, /无法恢复/, '必须说明影响范围');
+    assert.equal(dels.length, 0, '展开确认框时不该已经删除');
+
+    const confirmBtn = findNode(rendered.node, (node) => node.tagName === 'BUTTON' && String(node.textContent) === '永久删除');
+    assert.ok(confirmBtn);
+    assert.equal(confirmBtn.disabled, true, '没输入任务 id 前不许点');
+    confirmBtn.dispatch('click');
+    assert.equal(dels.length, 0);
+
+    const input = findNode(rendered.node, (node) => node.tagName === 'INPUT' && node.attributes['aria-label'] === '输入 task-a 以确认');
+    assert.ok(input, '必须要求原样输入任务 id');
+    input.value = 'task-a';
+    input.dispatch('input');
+    assert.equal(confirmBtn.disabled, false);
+    confirmBtn.dispatch('click');
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.deepEqual(dels, ['/tasks/task-a']);
+    rendered.cleanup?.();
+  } finally {
+    undoStorage();
+    undo();
+  }
+});
+
+test('历史页：搜索防抖，筛选与搜索词被记住', async () => {
+  const undo = installDom();
+  const undoStorage = installStorage();
+  try {
+    const view = await import('../src/cascade/panel/views/history.js');
+    const tasks = [
+      { id: 't1', title: '微服务选型', scenarioId: 'architecture', skillId: 'arch-review', space: 'private', status: 'done', queueLength: 4, canWrite: true },
+      { id: 't2', title: '技术债排序', scenarioId: 'tech-debt', skillId: 'debt-refactor', space: 'private', status: 'done', queueLength: 3, canWrite: true },
+    ];
+    const ctx = {
+      state: { taskId: '', roundId: '', nodeId: '', space: 'all' },
+      navigate() {}, setContext() {}, notice() {},
+      getBootstrap: async () => ({ scenarios: [], skills: [] }),
+      get: async () => ({ ok: true, tasks }),
+      del: async () => ({ ok: true }),
+    };
+    const rendered = await view.render(ctx);
+    const search = findNode(rendered.node, (node) => node.tagName === 'INPUT' && node.attributes['aria-label'] === '搜索任务');
+    assert.ok(search);
+    search.value = '微服务';
+    search.dispatch('input');
+    // 防抖窗口内不该立刻过滤
+    assert.match(texts(rendered.node).join('|'), /技术债排序/);
+    await new Promise((resolve) => setTimeout(resolve, 320));
+    const after = texts(rendered.node).join('|');
+    assert.match(after, /微服务选型/);
+    assert.doesNotMatch(after, /技术债排序/);
+    assert.match(after, /显示 1 \/ 2/);
+    const saved = JSON.parse(globalThis.sessionStorage.getItem('cascade.panel.history.view'));
+    assert.equal(saved.query, '微服务');
+    rendered.cleanup?.();
+  } finally {
+    undoStorage();
+    undo();
+  }
+});
+
+test('评测页：按真实契约渲染三组与消融，能发起评测并显示进度', async () => {
+  const undo = installDom();
+  const posts = [];
+  try {
+    const view = await import('../src/cascade/panel/views/eval.js');
+    const result = {
+      runId: 'eval-x',
+      startedAt: '2026-12-15T00:00:00Z',
+      finishedAt: '2026-12-15T00:01:00Z',
+      config: { caseCount: 2, caseIds: ['arch-01', 'debt-01'], queueLength: 4, queue: ['a/1', 'b/2', 'c/3', 'd/4'], queueSource: 'host', channel: 'sim', tokenLimit: 60000, nodeTimeoutMs: 60000 },
+      groups: [
+        { id: 'A', name: '单模型直出', channel: 'sim', summary: { count: 2, detectionRate: 0.25, suppressionRate: 0, closureRate: null, savedTokenRate: null, avgLatencyMs: 10, avgTokens: 100 } },
+        { id: 'C', name: '预设技能 + 盲审', channel: 'sim', summary: { count: 2, detectionRate: 0.9, suppressionRate: 1, closureRate: 0.8, savedTokenRate: 0.03, avgLatencyMs: 40, avgTokens: 400 } },
+      ],
+      ablation: {
+        baseline: { id: 'C', name: '预设技能 + 盲审', summary: { detectionRate: 0.9, suppressionRate: 1, closureRate: 0.8, savedTokenRate: 0.03, avgTokens: 400 } },
+        variant: { id: 'C-full', name: '全量上下文传递', summary: { detectionRate: 0.95, suppressionRate: 1, closureRate: 0.8, savedTokenRate: 0.02, avgTokens: 900 } },
+      },
+      cases: [{ groupId: 'C', caseId: 'arch-01', taskId: 'task-1', roundId: 'r1', ok: true, latencyMs: 40, tokens: 400, score: { defectHit: 2, defectTotal: 2, claimSuppressed: 1, claimTotal: 1, hitDefects: ['d1'], missedDefects: [], leakedClaims: [] } }],
+      report: '# 评测报告',
+    };
+    const ctx = {
+      state: { taskId: '', roundId: '', nodeId: '' },
+      navigate() {}, setContext() {}, notice() {},
+      get: async (path) => {
+        if (path === '/eval/results') return { ok: true, running: false, result };
+        if (path === '/eval/progress') return { ok: true, running: false, completed: 8, total: 8 };
+        return { ok: true };
+      },
+      post: async (path, body) => {
+        posts.push({ path, body });
+        return { ok: true, running: true };
+      },
+    };
+    const rendered = await view.render(ctx);
+    const all = texts(rendered.node).join('|');
+    assert.match(all, /25\.0%/, 'A 组检出率必须真的渲染出来');
+    assert.match(all, /90\.0%/, 'C 组检出率');
+    assert.match(all, /不适用/, 'null 比率显示不适用');
+    assert.match(all, /离线模拟通道/, 'sim 通道必须给出数字不可采信的警告');
+    assert.match(all, /宿主运行时发现/, '队列来源要标出来');
+    assert.match(all, /全量上下文/, '消融对照要渲染');
+    assert.match(all, /\+5\.0 个百分点/, '消融差值要算出来');
+    assert.match(all, /arch-01/, '用例下钻');
+
+    const runBtn = findNode(rendered.node, (node) => node.tagName === 'BUTTON' && String(node.textContent) === '开始评测');
+    assert.ok(runBtn, '必须有发起评测的入口');
+    runBtn.dispatch('click');
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(posts.length, 1);
+    assert.equal(posts[0].path, '/eval/run');
+    assert.deepEqual(posts[0].body.groups, ['A', 'B', 'C']);
+    rendered.cleanup?.();
+  } finally {
+    undo();
+  }
+});
+
+test('共享管理：改公共前说明影响范围，保存走 PATCH', async () => {
+  const undo = installDom();
+  const patches = [];
+  try {
+    const { sharingCard } = await import('../src/cascade/panel/views/sharing.js');
+    const ctx = {
+      notice() {},
+      patch: async (path, body) => {
+        patches.push({ path, body });
+        return { ok: true, task: { id: 'task-s', ...body } };
+      },
+    };
+    const node = sharingCard(ctx, { id: 'task-s', space: 'private', sharedWith: ['bob'] });
+    const all = texts(node).join('|');
+    assert.match(all, /只有你与名单内的人能读/);
+    assert.match(all, /bob/);
+
+    const select = findNode(node, (n) => n.tagName === 'SELECT' && n.attributes['aria-label'] === '讨论空间');
+    select.value = 'public';
+    select.dispatch('change');
+    assert.match(texts(node).join('|'), /任何能访问本面板的人都能读到/, '改公共必须提示影响范围');
+
+    const save = findNode(node, (n) => n.tagName === 'BUTTON' && String(n.textContent) === '保存可见性');
+    assert.equal(save.disabled, false);
+    save.dispatch('click');
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(patches.length, 1);
+    assert.equal(patches[0].path, '/tasks/task-s');
+    assert.equal(patches[0].body.space, 'public');
+    assert.deepEqual(patches[0].body.sharedWith, ['bob']);
+  } finally {
+    undo();
+  }
+});
+
+test('错误提示：401/403/404/409 翻译成原因与建议动作，并带请求标识', async () => {
+  const { explainHttp } = await import('../src/cascade/panel/dom.js');
+  assert.match(explainHttp(403, '无权访问该讨论空间'), /无权访问或操作/);
+  assert.match(explainHttp(403, 'x'), /共享名单/);
+  assert.match(explainHttp(401, ''), /有效令牌/);
+  assert.match(explainHttp(404, ''), /可能已被删除/);
+  assert.match(explainHttp(409, ''), /先中止或等它结束/);
+  assert.match(explainHttp(400, '队列至少 3 个节点'), /队列至少 3 个节点/);
+  assert.match(explainHttp(500, '炸了', 'req-abc'), /req-abc/);
+});
+
+test('新建页：低频参数折叠，盲审与重跑上限真的提交到任务', async () => {
+  const undo = installDom();
+  const posts = [];
+  try {
+    const view = await import('../src/cascade/panel/views/setup.js');
+    const ctx = {
+      state: { taskId: '', roundId: '', nodeId: '' },
+      navigate() {}, setContext() {}, notice() {},
+      getBootstrap: async () => ({
+        scenarios: [{ id: 'architecture', name: '软件架构选型', skillId: 'arch-review', defaultQueueLength: 4, sampleQuestion: '要不要拆微服务？', sampleConstraints: ['半年交付'] }],
+        skills: [{ id: 'arch-review', name: '软件架构评审', dimensions: ['容量'], thresholds: { minRisks: 1, maxRisks: 2, disagreeWhen: '有风险' } }],
+        pool: [{ modelId: 'a/1', label: 'A' }, { modelId: 'b/2', label: 'B' }, { modelId: 'c/3', label: 'C' }, { modelId: 'd/4', label: 'D' }],
+        presets: [{ id: 'p', name: '预设', queue: [{ modelId: 'a/1' }, { modelId: 'b/2' }, { modelId: 'c/3' }, { modelId: 'd/4' }] }],
+        defaultPreset: 'p',
+        spaces: ['private', 'public'],
+      }),
+      post: async (path, body) => {
+        posts.push({ path, body });
+        return { ok: true, task: { id: 'task-new', title: '新任务' } };
+      },
+    };
+    const rendered = await view.render(ctx);
+    const all = texts(rendered.node).join('|');
+    assert.match(all, /高级运行参数/);
+    assert.match(all, /盲审/);
+    assert.match(all, /整链重跑上限/);
+    assert.match(all, /选公共意味着任何能访问本面板的人都能读到/);
+
+    const submit = findNode(rendered.node, (node) => node.tagName === 'BUTTON' && String(node.textContent) === '创建任务');
+    assert.ok(submit);
+    submit.dispatch('click');
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(posts.length, 1);
+    assert.equal(posts[0].body.limits.blind, true);
+    assert.equal(posts[0].body.limits.maxRerun, 1);
+    assert.equal(posts[0].body.limits.fullContext, false);
+  } finally {
     undo();
   }
 });

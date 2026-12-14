@@ -2,8 +2,9 @@
  * 运行看板：流水线图 + KPI + SSE 事件流。
  * 事件流断开后可以带 ?after=<最后 seq> 续接；刷新页面按 hash 里的 roundId 恢复。
  */
-import { ROLE_LABEL, badge, button, card, clockText, el, emptyState, errorBox, msText, percent, tokenText } from '../dom.js';
+import { ROLE_LABEL, badge, button, card, clockText, el, emptyState, errorBox, msText, percent, spaceBanner, tokenText } from '../dom.js';
 import { renderPipeline, renderLegend } from '../charts/pipeline.js';
+import { sharingCard } from './sharing.js';
 
 const KIND_LABEL = { r1: '首轮', rerun: '重跑', fork: '分叉' };
 
@@ -662,7 +663,7 @@ export async function render(ctx) {
       el('div', { class: 'stack' }, renderPipeline(run.nodes, {}), renderLegend()),
     );
     return {
-      node: el('div', { class: 'stack' }, startCard),
+      node: el('div', { class: 'stack' }, spaceBanner(task, canWrite), startCard, canWrite ? sharingCard(ctx, task) : null),
       cleanup: () => {
         closeSource();
         stopTimers();
@@ -699,6 +700,7 @@ export async function render(ctx) {
   const body = el(
     'div',
     { class: 'stack' },
+    spaceBanner(task, canWrite),
     headerCard,
     card('节点流水线', { subtitle: '跳过的节点照样画在这里，状态以文字标注，不只看颜色。' }, pipelineRegion),
     card(
@@ -712,6 +714,7 @@ export async function render(ctx) {
       logRegion,
     ),
     el('div', { class: 'stack' }, statusLine),
+    canWrite ? sharingCard(ctx, task, () => ctx.notice('可见性已更新，刷新后生效', 'ok')) : null,
   );
 
   connect(0);

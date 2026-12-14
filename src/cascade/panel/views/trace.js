@@ -16,6 +16,7 @@ import {
   msText,
   percent,
   selectControl,
+  spaceBanner,
   statusBadge,
   table,
   textareaControl,
@@ -492,6 +493,7 @@ export async function render(ctx) {
 
   const failedNodes = (round.nodes ?? []).filter((node) => node.status === 'failed');
   const warnings = el('div', { class: 'stack' });
+  warnings.append(spaceBanner(task, Boolean(task.canWrite)));
   if (failedNodes.length > 0) {
     warnings.append(
       el(

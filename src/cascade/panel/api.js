@@ -69,6 +69,7 @@ export function createCascadeHandler(options = {}) {
   const unobserve = typeof engine.observe === 'function' ? engine.observe(runs.broadcast) : null;
   let harnessInstance = null;
   let evalRunning = false;
+  let evalProgress = null;
 
   /** 评测器惰性创建：不跑评测就不碰 eval 模块的落盘目录。 */
   function harnessOf() {
@@ -164,7 +165,8 @@ export function createCascadeHandler(options = {}) {
         return false;
       }
     });
-    return { ok: true, tasks: visible.map(summarizeTask) };
+    // 带上 canWrite：前端据此隐藏写操作入口，后端仍在每个写接口独立鉴权。
+    return { ok: true, tasks: visible.map((task) => ({ ...summarizeTask(task), canWrite: canWrite(session, task) })) };
   }
 
   async function createTask(session, body) {
@@ -681,6 +683,19 @@ export function createCascadeHandler(options = {}) {
       return undefined;
     }
 
+    if (req.method === 'GET' && path === '/api/eval/progress') {
+      sendJson(res, 200, {
+        ok: true,
+        running: evalRunning,
+        completed: evalProgress?.completed ?? 0,
+        total: evalProgress?.total ?? 0,
+        current: evalProgress?.current ?? null,
+        startedAt: evalProgress?.startedAt ?? null,
+        runId: evalProgress?.runId ?? null,
+      });
+      return undefined;
+    }
+
     if (req.method === 'GET' && path === '/api/eval/runs') {
       sendJson(res, 200, { ok: true, runs: await harnessOf().listRuns() });
       return undefined;
@@ -694,12 +709,22 @@ export function createCascadeHandler(options = {}) {
       const body = await readJsonBody(req);
       const harness = harnessOf();
       evalRunning = true;
+      evalProgress = { completed: 0, total: 0, current: null, startedAt: Date.now(), runId: null };
       await auditEvent(store, 'eval.started', { caseIds: body?.caseIds ?? null, groups: body?.groups ?? null });
       harness
         .run({
           caseIds: Array.isArray(body?.caseIds) && body.caseIds.length > 0 ? body.caseIds : undefined,
           groups: Array.isArray(body?.groups) && body.groups.length > 0 ? body.groups : undefined,
           ablation: body?.ablation !== false,
+          onProgress: (info) => {
+            evalProgress = {
+              completed: Number(info?.completed ?? 0),
+              total: Number(info?.total ?? 0),
+              current: { group: info?.group ?? null, caseId: info?.caseId ?? null, channel: info?.channel ?? null },
+              startedAt: evalProgress?.startedAt ?? Date.now(),
+              runId: info?.runId ?? null,
+            };
+          },
         })
         .catch(async (error) => {
           await auditEvent(store, 'eval.failed', { message: error?.message ?? String(error) });
@@ -707,7 +732,7 @@ export function createCascadeHandler(options = {}) {
         .finally(() => {
           evalRunning = false;
         });
-      sendJson(res, 202, { ok: true, running: true, note: '评测已启动，轮询 /api/eval/results' });
+      sendJson(res, 202, { ok: true, running: true, note: '评测已启动，轮询 /api/eval/progress 看进度' });
       return undefined;
     }
 
@@ -718,8 +743,12 @@ export function createCascadeHandler(options = {}) {
   return {
     handle(req, res) {
       return route(req, res).catch((error) => {
-        if (!res.headersSent) sendJson(res, error.status ?? 500, { ok: false, message: error.message });
-        else res.end();
+        // 请求标识随错误一起回，面板显示出来，排查时能对上服务端日志。
+        const requestId = 'req-' + Math.random().toString(36).slice(2, 10);
+        if (!res.headersSent) {
+          res.setHeader?.('x-request-id', requestId);
+          sendJson(res, error.status ?? 500, { ok: false, message: error.message, requestId });
+        } else res.end();
       });
     },
     /** 任务状态口径给测试用，避免两处各写一份。 */

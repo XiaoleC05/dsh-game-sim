@@ -291,3 +291,154 @@ export function downloadText(filename, text, mime = 'text/markdown;charset=utf-8
   anchor.remove();
   setTimeout(() => URL.revokeObjectURL(url), 4000);
 }
+
+// ---- 可复用组件：多个视图共用一份，避免各写一套 ----
+
+/** KPI 卡：首屏汇总用。value 可以是字符串或节点。 */
+export function kpi(label, value, foot = '', kind = '') {
+  return el(
+    'div',
+    { class: 'kpi' + (kind ? ' kpi-' + kind : '') },
+    el('div', { class: 'kpi-label', text: label }),
+    value && value.nodeType ? el('div', { class: 'kpi-value' }, value) : el('div', { class: 'kpi-value', text: String(value ?? '—') }),
+    foot ? el('div', { class: 'kpi-foot', text: foot }) : null,
+  );
+}
+
+/** 空间徽章：私有与公共必须在视觉上分得开，别让人把私有任务当公共分享。 */
+export function spaceBadge(space) {
+  return space === 'public'
+    ? badge('公共 · 所有人可读', 'warn', '公共空间：任何能访问本面板的人都能读到这个任务')
+    : badge('私有 · 仅所有者与共享者', 'info', '私有空间：只有所有者与共享名单内的人能读');
+}
+
+/** 空间横幅：进入任务后的醒目标识，公共空间额外提示影响范围。 */
+export function spaceBanner(task, canManage = false) {
+  const isPublic = task?.space === 'public';
+  const shared = Array.isArray(task?.sharedWith) ? task.sharedWith : [];
+  return el(
+    'div',
+    { class: 'banner ' + (isPublic ? 'banner-warn' : 'banner-ok'), role: 'status' },
+    el(
+      'p',
+      { class: 'banner-text' },
+      el('strong', { text: isPublic ? '公共空间：' : '私有空间：' }),
+      isPublic
+        ? '任何能访问本面板的人都能读到这个任务与报告。' + (canManage ? '要收回可见性，把空间改回私有。' : '')
+        : '只有所有者' + (shared.length > 0 ? '与共享名单内的 ' + shared.length + ' 人' : '') + '能读。',
+    ),
+  );
+}
+
+/** 数据新鲜度戳：让用户知道看的是实时值还是停住的旧值。 */
+export function freshnessStamp(label = '数据更新于') {
+  const node = el('span', { class: 'hint freshness', role: 'status', text: label + ' —' });
+  return {
+    node,
+    mark(at = Date.now()) {
+      node.textContent = label + ' ' + clockText(at);
+      node.title = new Date(at).toISOString();
+    },
+  };
+}
+
+/**
+ * 把 HTTP 状态翻译成原因与建议动作。底层 message 保留，便于排查。
+ * @returns {string}
+ */
+export function explainHttp(status, message = '', requestId = '') {
+  const map = {
+    400: ['请求参数不合法', '检查表单必填项与取值范围后重试。'],
+    401: ['需要有效身份', '本实例已开启鉴权：带上有效令牌再试，自报身份头不再被接受。'],
+    403: ['无权访问或操作', '确认你是任务所有者；只读访问可让所有者把任务改成公共，或把你加进共享名单。'],
+    404: ['任务或轨迹不存在', '它可能已被删除，或轨迹编号写错了。回历史列表重新选。'],
+    409: ['状态冲突', '该任务正在跑或已有评测在跑：先中止或等它结束再操作。'],
+    503: ['依赖服务不可用', '评测或宿主服务暂时不可用，稍后重试。'],
+  };
+  const hit = map[Number(status)];
+  const tail = requestId ? '（请求标识 ' + requestId + '）' : '';
+  if (!hit) return (message || 'HTTP ' + status) + tail;
+  return hit[0] + '（' + status + '）：' + hit[1] + (message ? ' 服务端说：' + message : '') + tail;
+}
+
+/** 防抖：搜索与筛选用，避免每敲一个字就打一次接口。 */
+export function debounce(fn, wait = 250) {
+  let timer = null;
+  const wrapped = (...args) => {
+    if (timer) clearTimeout(timer);
+    timer = setTimeout(() => {
+      timer = null;
+      fn(...args);
+    }, wait);
+  };
+  wrapped.cancel = () => {
+    if (timer) clearTimeout(timer);
+    timer = null;
+  };
+  return wrapped;
+}
+
+/**
+ * 页面不可见时暂停、回来时恢复。返回解绑函数。
+ * @param {{onHide?: Function, onShow?: Function}} handlers
+ */
+export function bindVisibility(handlers = {}) {
+  if (typeof document === 'undefined' || typeof document.addEventListener !== 'function') return () => {};
+  const listener = () => {
+    if (document.visibilityState === 'hidden') handlers.onHide?.();
+    else handlers.onShow?.();
+  };
+  document.addEventListener('visibilitychange', listener);
+  return () => document.removeEventListener('visibilitychange', listener);
+}
+
+/**
+ * 不可逆操作的强确认：必须输入指定文本才放行。
+ * 与只读跳转在视觉与交互路径上都拉开距离。
+ * @param {{title: string, impact: string, phrase: string, actionLabel?: string, onConfirm: Function, onCancel?: Function}} spec
+ */
+export function confirmDialog(spec) {
+  const phrase = String(spec.phrase ?? '');
+  const input = inputControl({ placeholder: phrase, 'aria-label': '输入 ' + phrase + ' 以确认' });
+  const errorLine = el('p', { class: 'hint bad', role: 'alert' });
+  const confirmBtn = button(spec.actionLabel ?? '确认执行', () => {
+    if (input.value.trim() !== phrase) {
+      errorLine.textContent = '输入不匹配：请原样输入 ' + phrase;
+      return;
+    }
+    errorLine.textContent = '';
+    spec.onConfirm?.();
+  }, { variant: 'btn-danger', disabled: true });
+  input.addEventListener('input', () => {
+    confirmBtn.disabled = input.value.trim() !== phrase;
+    if (confirmBtn.disabled) errorLine.textContent = '';
+  });
+  return el(
+    'div',
+    { class: 'confirm-box', role: 'alertdialog', 'aria-label': spec.title },
+    el('p', { class: 'confirm-title', text: spec.title }),
+    el('p', { class: 'confirm-impact', text: spec.impact }),
+    el('p', { class: 'hint', text: '输入 ' + phrase + ' 以确认：' }),
+    input,
+    errorLine,
+    el(
+      'div',
+      { class: 'row tight' },
+      confirmBtn,
+      button('取消', () => spec.onCancel?.(), { variant: 'btn-small' }),
+    ),
+  );
+}
+
+/** 颜色语义图例：状态永远以文字出现，颜色只是辅助。 */
+export function statusLegend() {
+  return el(
+    'div',
+    { class: 'row tight legend', 'aria-label': '状态颜色说明' },
+    badge('正常 / 通过', 'ok'),
+    badge('警告 / 异议', 'warn'),
+    badge('严重 / 失败', 'bad'),
+    badge('未执行 / 跳过', 'skip'),
+    badge('进行中 / 说明', 'info'),
+  );
+}
