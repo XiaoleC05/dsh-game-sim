@@ -98,6 +98,9 @@ export async function render(ctx) {
     ),
     space: spaces.includes('private') ? 'private' : spaces[0] ?? 'private',
     tokenLimit: DEFAULT_TOKEN_LIMIT,
+    blind: true,
+    maxRerun: 1,
+    fullContext: false,
     override: overrideFromSkill(firstScenario?.skillId ?? skills[0]?.id ?? ''),
   };
 
@@ -486,7 +489,12 @@ export async function render(ctx) {
         skillId: form.skillId,
         space: form.space,
         queue: form.queue.map((row) => ({ modelId: row.modelId, fallbackModelId: row.fallbackModelId || null })),
-        limits: { tokenLimit: Number(form.tokenLimit) || DEFAULT_TOKEN_LIMIT },
+        limits: {
+          tokenLimit: Number(form.tokenLimit) || DEFAULT_TOKEN_LIMIT,
+          blind: form.blind !== false,
+          maxRerun: Number(form.maxRerun),
+          fullContext: Boolean(form.fullContext),
+        },
       };
       if (form.override.enabled) {
         payload.skillOverride = {
@@ -600,6 +608,37 @@ export async function render(ctx) {
     },
   });
 
+  // 低频参数默认折叠：首屏只留高频字段，避免界面过载。
+  const advancedRegion = el(
+    'details',
+    { class: 'entry' },
+    el('summary', {}, '高级运行参数（盲审 / 重跑上限 / 上下文传递）'),
+    el(
+      'div',
+      { class: 'entry-body' },
+      checkLine('盲审：送审材料不出现前序模型名与厂商，统一称「待审方案」', form.blind, (checked) => {
+        form.blind = checked;
+      }),
+      el('p', { class: 'hint', text: '关掉盲审会让审查者知道前序是谁，同族模型更容易互相点头。' }),
+      field(
+        '裁决打回后的整链重跑上限',
+        selectControl(
+          [0, 1, 2, 3].map((value) => ({ value: String(value), label: value + ' 次' })),
+          String(form.maxRerun),
+          (value) => {
+            form.maxRerun = Number(value);
+          },
+          { 'aria-label': '整链重跑上限' },
+        ),
+        '默认 1 次。第二轮强制定稿；调高会成倍增加 Token 消耗。',
+      ),
+      checkLine('全量上下文：把前序节点完整正文都附上，而不是只给异议摘要', form.fullContext, (checked) => {
+        form.fullContext = checked;
+      }),
+      el('p', { class: 'hint', text: '这是评测里的消融开关。开着会显著增加输入 Token，一般任务不建议开。' }),
+    ),
+  );
+
   paintConstraints();
   paintOverride();
   paintQueue();
@@ -630,8 +669,9 @@ export async function render(ctx) {
     card(
       '4 运行参数',
       { subtitle: '空间决定谁能看到；Token 警戒线到顶后不再启动新节点。' },
-      field('讨论空间', spaceChoice, '公共空间里同 workspace 的人可读，写操作仍限任务所有者。'),
+      field('讨论空间', spaceChoice, '选公共意味着任何能访问本面板的人都能读到这个任务与报告；写操作仍限所有者。'),
       field('Token 警戒线', tokenBox, '默认 120000。超线时已完成节点进入合成，面板会标「预算截断」。'),
+      advancedRegion,
       el('div', { class: 'row' }, submitBtn, el('span', { class: 'hint', text: '创建后跳到运行页，按「启动流水线」开始。' })),
       verdictRegion,
     ),

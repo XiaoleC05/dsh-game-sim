@@ -2,7 +2,7 @@
  * 控制台入口：hash 路由、接口封装、视图挂载。
  * 页面跑在同源 /cascade/panel/，接口一律相对路径 ./../api，不假设站点根。
  */
-import { clear, el, errorBox, loading } from './dom.js';
+import { clear, el, errorBox, explainHttp, loading } from './dom.js';
 import * as setupView from './views/setup.js';
 import * as historyView from './views/history.js';
 import * as liveView from './views/live.js';
@@ -78,7 +78,11 @@ async function request(path, options = {}) {
     payload = null;
   }
   if (!response.ok) {
-    throw new ApiError(payload?.message ?? 'HTTP ' + response.status + '：' + path, response.status);
+    // 把状态码翻译成原因与建议动作，所有视图共用一份，不必各自解释。
+    throw new ApiError(
+      explainHttp(response.status, payload?.message ?? '', payload?.requestId ?? response.headers.get('x-request-id') ?? ''),
+      response.status,
+    );
   }
   if (!payload) throw new ApiError('服务端返回的不是 JSON：' + path);
   return payload;
@@ -203,6 +207,8 @@ function contextFor(route) {
     state: { ...state },
     get: request,
     post: (path, body) => request(path, { method: 'POST', body: body ?? {} }),
+    patch: (path, body) => request(path, { method: 'PATCH', body: body ?? {} }),
+    del: (path) => request(path, { method: 'DELETE' }),
     getBootstrap,
     navigate,
     setContext,
