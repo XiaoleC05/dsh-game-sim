@@ -12,7 +12,7 @@ import { DEFAULT_POOL, LINEUP_PRESETS, listPool, queueFromPreset, describeQueue 
 import { buildTask, summarizeTask } from '../task.js';
 import { assertRead, auditEvent, canWrite, resolveSession } from '../auth.js';
 import { crossDiff } from '../diff.js';
-import { buildReport } from '../compose.js';
+import { buildReport, tokenBasis } from '../compose.js';
 import { newRoundId } from '../store.js';
 import { createRunRegistry } from '../runs.js';
 import { clusterTimeline } from './timeline.js';
@@ -76,7 +76,12 @@ export function createCascadeHandler(options = {}) {
       return harnessInstance;
     }
     const { createEvalHarness } = options.evalModules ?? evalModule;
-    harnessInstance = createEvalHarness({ workspace: store.workspace, config: { channel } });
+    const extra = options.evalOptions ?? {};
+    harnessInstance = createEvalHarness({
+      workspace: store.workspace,
+      ...extra,
+      config: { channel, ...(extra.config ?? {}) },
+    });
     return harnessInstance;
   }
 
@@ -205,6 +210,7 @@ export function createCascadeHandler(options = {}) {
       diffs: snapshot.diffs,
       metrics: snapshot.metrics,
       budget: snapshot.budget,
+      tokenBasis: tokenBasis(snapshot.nodes),
       timeline: clusterTimeline(snapshot),
     };
   }

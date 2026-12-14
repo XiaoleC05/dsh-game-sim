@@ -32,6 +32,7 @@ const POOL_DISCOVERY_WAIT_MS = 3_000;
 export const CHANNEL_LABEL = Object.freeze({
   dsh: '宿主模型',
   relay: '中转站',
+  anthropic: 'Anthropic 原生',
   sim: '离线模拟',
 });
 
@@ -123,6 +124,8 @@ export function createCascadeHostPlugin(ctx, config = {}) {
         channel: config.channel ?? 'auto',
         relayBaseUrl: config.relayBaseUrl,
         relayApiKey: config.relayApiKey,
+        anthropicBaseUrl: config.anthropicBaseUrl,
+        anthropicApiKey: config.anthropicApiKey,
         defaultProvider: config.defaultProvider ?? '',
       },
       annotations: toAnnotations(),
@@ -460,10 +463,21 @@ export function createCascadeHostPlugin(ctx, config = {}) {
         },
         execute: async (input, context) => {
           const workspace = resolveWorkspace(context?.agent ?? null, config);
+          // 评测也要用真实路由与已发现的池，否则队列名对不上宿主，直接落回离线模拟。
+          const entry = await ensurePool(contextFor(workspace));
           const harness = createEvalHarness({
             workspace,
-            config: { channel: config.channel ?? 'auto', relayBaseUrl: config.relayBaseUrl, relayApiKey: config.relayApiKey },
+            config: {
+              channel: config.channel ?? 'auto',
+              relayBaseUrl: config.relayBaseUrl,
+              relayApiKey: config.relayApiKey,
+              anthropicBaseUrl: config.anthropicBaseUrl,
+              anthropicApiKey: config.anthropicApiKey,
+              defaultProvider: config.defaultProvider ?? '',
+            },
             ctx,
+            providers: entry.providerNames,
+            pool: entry.pool,
           });
           const result = await harness.run({
             caseIds: Array.isArray(input?.caseIds) ? input.caseIds : undefined,
@@ -503,6 +517,19 @@ export function createCascadeHostPlugin(ctx, config = {}) {
       channelReason: () => entry.reason,
       pool: () => entry.pool,
       poolSource: () => entry.poolSource,
+      evalOptions: {
+        ctx,
+        providers: entry.providerNames,
+        pool: entry.pool,
+        config: {
+          channel: config.channel ?? 'auto',
+          relayBaseUrl: config.relayBaseUrl,
+          relayApiKey: config.relayApiKey,
+          anthropicBaseUrl: config.anthropicBaseUrl,
+          anthropicApiKey: config.anthropicApiKey,
+          defaultProvider: config.defaultProvider ?? '',
+        },
+      },
       verifier,
       basePath: MOUNT_PATH,
       version: VERSION,
@@ -553,6 +580,19 @@ export function createCascadeHostPlugin(ctx, config = {}) {
         channelReason: () => entry.reason,
         pool: () => entry.pool,
         poolSource: () => entry.poolSource,
+        evalOptions: {
+          ctx,
+          providers: entry.providerNames,
+          pool: entry.pool,
+          config: {
+            channel: config.channel ?? 'auto',
+            relayBaseUrl: config.relayBaseUrl,
+            relayApiKey: config.relayApiKey,
+            anthropicBaseUrl: config.anthropicBaseUrl,
+            anthropicApiKey: config.anthropicApiKey,
+            defaultProvider: config.defaultProvider ?? '',
+          },
+        },
         verifier,
         basePath: '',
         version: VERSION,

@@ -79,6 +79,19 @@ function percent(value) {
   return (value * 100).toFixed(1) + '%';
 }
 
+/**
+ * Token 口径：实测 usage 还是字符估算。读者必须能分辨，否则省钱结论没法采信。
+ * @returns {{kind: 'usage'|'mixed'|'estimate'|'none', label: string}}
+ */
+export function tokenBasis(nodes) {
+  const executed = (nodes ?? []).filter((run) => run.status === 'pass' || run.status === 'disagree');
+  if (executed.length === 0) return { kind: 'none', label: '无已执行节点，Token 口径不适用' };
+  const real = executed.filter((run) => run.tokenSource === 'usage').length;
+  if (real === executed.length) return { kind: 'usage', label: '全部节点取模型返回的实测 usage' };
+  if (real === 0) return { kind: 'estimate', label: '全部节点按字符估算（中文 1.6 字/Token、英文 4 字/Token），非实测' };
+  return { kind: 'mixed', label: '部分节点取实测 usage（' + real + '/' + executed.length + '），其余按字符估算' };
+}
+
 function table(headers, rows) {
   const lines = ['| ' + headers.join(' | ') + ' |', '| ' + headers.map(() => '---').join(' | ') + ' |'];
   for (const row of rows) lines.push('| ' + row.join(' | ') + ' |');
@@ -219,6 +232,12 @@ export function buildReport(round, task, options = {}) {
   );
   lines.push('');
   lines.push('Token 合计 ' + (round.budget?.usedTokens ?? 0) + ' / 警戒线 ' + (round.budget?.limit ?? 0) + (round.budget?.truncated ? '（已截断）' : ''));
+  lines.push('');
+  lines.push('Token 口径：' + tokenBasis(nodes).label + '。');
+  if (round.budget?.reusedTokens > 0) {
+    lines.push('');
+    lines.push('其中 ' + round.budget.reusedTokens + ' Token 来自分叉复用的前序节点，本轮未重新消耗。');
+  }
   lines.push('');
 
   lines.push('## 8 失败与截断');

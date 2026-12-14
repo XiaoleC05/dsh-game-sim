@@ -4,5 +4,5 @@
 export { createGateway, classifyError } from './client.js';
 export { createBudget } from './budget.js';
 export { parseEnvelope, envelopeBody } from './envelope.js';
-export { preclean, stripThinking, stripFences, estimateTokens } from './clean.js';
-export { createDshPort, createRelayPort, createSimPort, pickPort } from './ports.js';
+export { preclean, stripThinking, stripFences, estimateTokens, tokensFromUsage } from './clean.js';
+export { createDshPort, createRelayPort, createAnthropicPort, createSimPort, pickPort } from './ports.js';

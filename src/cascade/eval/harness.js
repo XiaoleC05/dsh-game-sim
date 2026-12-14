@@ -11,6 +11,7 @@ import { createGateway, pickPort } from '../gateway/index.js';
 import { buildTask } from '../task.js';
 import { getScenario } from '../scenarios.js';
 import { LIMITS } from '../shared/constants.js';
+import { DEFAULT_POOL, pickCrossVendorQueue } from '../pool.js';
 import { buildSinglePrompt } from '../router.js';
 import { EVAL_CASES, toAnnotations, casesByScenario } from './cases.js';
 import { aggregateGroup, buildExperimentReport, scoreCase } from './analyze.js';
@@ -46,13 +47,11 @@ export function createEvalHarness(options = {}) {
   const root = options.root ?? join(workspace, '.cascade', 'eval');
   const store = options.store ?? createStore({ workspace, root });
   const config = options.config ?? { channel: 'auto' };
-  // 跨四家厂商，避免对照组之间因为同族模型互相附和而失真。
-  const queue = options.queue ?? [
-    { modelId: 'codex/gpt-6.1-sol', fallbackModelId: null },
-    { modelId: 'claude-code/claude-opus-5-5', fallbackModelId: null },
-    { modelId: 'grok-build/grok-4.7', fallbackModelId: null },
-    { modelId: 'deepseek-account/deepseek-flash', fallbackModelId: null },
-  ];
+  // 队列从运行时发现的池里跨厂商挑；池为空才回落兜底表，并在结果里注明口径。
+  const discovered = Array.isArray(options.pool) && options.pool.length > 0;
+  const pool = discovered ? options.pool : DEFAULT_POOL;
+  const queue = options.queue ?? pickCrossVendorQueue(pool, 4);
+  const queueSource = options.queue ? 'explicit' : discovered ? 'host' : 'default';
   if (queue.length < LIMITS.MIN_QUEUE || queue.length > LIMITS.MAX_QUEUE) {
     throw new Error('评测队列长度必须在 3–5 之间');
   }
@@ -183,6 +182,7 @@ export function createEvalHarness(options = {}) {
     store,
     root,
     queue,
+    queueSource,
     limits,
 
     /**
@@ -219,6 +219,7 @@ export function createEvalHarness(options = {}) {
           caseIds: cases.map((item) => item.id),
           queueLength: queue.length,
           queue: queue.map((node) => node.modelId),
+          queueSource,
           channel: groups[0]?.channel ?? 'unknown',
           tokenLimit: limits.tokenLimit,
           nodeTimeoutMs: limits.nodeTimeoutMs,

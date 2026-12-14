@@ -95,6 +95,8 @@ export async function render(ctx) {
     ['实际消耗 Token', tokenText(metrics.usedTokens ?? round.budget?.usedTokens ?? 0)],
     ['节省 Token（早停估算）', tokenText(metrics.savedTokens ?? round.budget?.savedTokens ?? 0)],
     ['Token 警戒线', tokenText(round.budget?.limit ?? task.limits?.tokenLimit ?? 0)],
+    ['Token 口径', round.tokenBasis?.label ?? '未记录'],
+    ['分叉复用 Token', tokenText(round.budget?.reusedTokens ?? 0)],
   ];
 
   const roundSelect = selectControl(
