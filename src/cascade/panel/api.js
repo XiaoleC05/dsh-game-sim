@@ -13,6 +13,8 @@ import { buildTask, summarizeTask } from '../task.js';
 import { assertRead, auditEvent, canWrite, resolveSession } from '../auth.js';
 import { crossDiff } from '../diff.js';
 import { buildReport } from '../compose.js';
+import { newRoundId } from '../store.js';
+import { createRunRegistry } from '../runs.js';
 import { clusterTimeline } from './timeline.js';
 import * as evalModule from '../eval/harness.js';
 
@@ -60,6 +62,9 @@ export function createCascadeHandler(options = {}) {
   const channel = options.channel ?? 'sim';
   const panelDir = options.panelDir ?? PANEL_DIR;
   const pollMs = Number(options.pollMs) > 0 ? Number(options.pollMs) : 150;
+  // 活跃轨迹走进程内推送；没在跑的轨迹才退回按 seq 轮询补发。
+  const runs = options.runs ?? createRunRegistry();
+  const unobserve = typeof engine.observe === 'function' ? engine.observe(runs.broadcast) : null;
   let harnessInstance = null;
   let evalRunning = false;
 
@@ -177,6 +182,7 @@ export function createCascadeHandler(options = {}) {
       status: snapshot.status,
       earlyStop: snapshot.earlyStop,
       judgeEntered: snapshot.judgeEntered,
+      rerunRequested: Boolean(snapshot.rerunRequested),
       skipped: snapshot.skipped,
       createdAt: snapshot.createdAt,
       nodes: (snapshot.nodes ?? []).map((run) => ({
@@ -226,16 +232,31 @@ export function createCascadeHandler(options = {}) {
     const task = await readTaskOrThrow(taskId);
     assertRead(session, task);
     if (!canWrite(session, task)) return { ok: false, status: 403, message: '只有任务所有者可以启动流水线' };
-    if (engine.isRunning(taskId)) return { ok: false, status: 409, message: ERRORS.TASK_RUNNING };
+    if (engine.isRunning(taskId) || runs.isRunning(taskId)) return { ok: false, status: 409, message: ERRORS.TASK_RUNNING };
     if (task.queue.length < 3) return { ok: false, status: 400, message: ERRORS.QUEUE_TOO_SHORT };
-    await auditEvent(store, 'pipeline.started', { taskId, by: session.id });
-    // 后台跑，HTTP 立即返回，面板靠 SSE 跟。
+    // 轨迹号先编好再启动：面板拿到就能立刻订阅，不用等整局跑完快照落盘。
+    const roundId = newRoundId(taskId, 'r1');
+    const handle = runs.begin(taskId, roundId);
+    await auditEvent(store, 'pipeline.started', { taskId, roundId, by: session.id });
     engine
-      .run(task, { onDelta: () => {} })
+      .run(task, { roundId, signal: handle.signal, onDelta: handle.onDelta })
       .catch(async (error) => {
         await auditEvent(store, 'pipeline.failed', { taskId, message: error?.message ?? String(error) });
-      });
-    return { ok: true, status: 202, taskId, note: '流水线已启动，跟随 SSE 查看进度' };
+      })
+      .finally(() => handle.end());
+    return { ok: true, status: 202, taskId, roundId, note: '流水线已启动，跟随 SSE 查看进度' };
+  }
+
+  /** 中止正在跑的一局：已完成节点保留，当前节点落 cancelled。 */
+  async function cancelRun(session, taskId) {
+    const task = await readTaskOrThrow(taskId);
+    assertRead(session, task);
+    if (!canWrite(session, task)) return { ok: false, status: 403, message: '只有任务所有者可以中止' };
+    const current = runs.current(taskId);
+    if (!current) return { ok: false, status: 409, message: '该任务当前没有在跑的流水线' };
+    runs.cancel(taskId);
+    await auditEvent(store, 'pipeline.cancelled', { taskId, roundId: current.roundId, by: session.id });
+    return { ok: true, status: 202, taskId, roundId: current.roundId, note: '已发出中止信号，当前节点收尾后轨迹落 cancelled' };
   }
 
   async function retryRound(session, taskId, roundId) {
@@ -370,45 +391,95 @@ export function createCascadeHandler(options = {}) {
     };
     let cursor = Number(new URL(req.url, 'http://x').searchParams.get('after') ?? 0) || 0;
     let closed = false;
+    let finished = false;
     let timer = null;
+    let unsubscribe = null;
+
+    const stopPolling = () => {
+      if (timer) clearInterval(timer);
+      timer = null;
+    };
     const stop = () => {
       closed = true;
-      if (timer) clearInterval(timer);
+      stopPolling();
+      if (unsubscribe) unsubscribe();
+      unsubscribe = null;
     };
     req.on('close', stop);
+
+    const finish = async (spawnedRoundId) => {
+      if (finished) return;
+      finished = true;
+      const snapshot = await store.readSnapshot(taskId, roundId);
+      // 先告诉面板下一条轨迹去哪订阅，再发 done：客户端收到 done 就会断开。
+      if (spawnedRoundId) send('spawned', { roundId: spawnedRoundId, kind: 'rerun' });
+      send('done', roundSummary(snapshot));
+      stop();
+      if (!res.writableEnded) res.end();
+    };
+
+    const accept = (event) => {
+      const seq = Number(event?.seq) || 0;
+      if (seq <= cursor) return false;
+      cursor = seq;
+      send('trace', event);
+      return true;
+    };
 
     const pump = async () => {
       const events = await store.readEvents(taskId, roundId, cursor);
       for (const event of events) {
-        cursor = Math.max(cursor, Number(event.seq) || 0);
-        send('trace', event);
+        accept(event);
         if (event.type === 'round.end') {
-          const snapshot = await store.readSnapshot(taskId, roundId);
-          send('done', roundSummary(snapshot));
-          stop();
-          if (!res.writableEnded) res.end();
+          await finish(event.payload?.spawnedRoundId ?? null);
           return true;
         }
       }
       return false;
     };
 
-    const finished = await pump().catch(() => false);
-    if (finished || closed) return;
+    const pushActive = () => runs.isRunning(taskId) && runs.current(taskId)?.roundId === roundId;
+
+    // 先补历史，再挂推送，挂完再补一次：堵住订阅建立前那一瞬落盘的事件。
+    if (await pump().catch(() => false)) return;
+    if (closed) return;
+    unsubscribe = runs.subscribe(taskId, roundId, (channel, payload) => {
+      if (closed || finished) return;
+      if (channel === 'delta') {
+        send('delta', payload);
+        return;
+      }
+      if (channel === 'cancelled') {
+        send('cancelled', payload);
+        return;
+      }
+      if (channel !== 'trace' || !accept(payload)) return;
+      if (payload.type === 'round.end') void finish(payload.payload?.spawnedRoundId ?? null);
+    });
+    if (await pump().catch(() => false)) return;
+    if (closed || finished) return;
+
     let misses = 0;
-    timer = setInterval(() => {
-      if (closed) return;
+    const tick = () => {
+      if (closed || finished) return;
+      if (pushActive()) {
+        stopPolling();
+        return;
+      }
       pump()
         .then((done) => {
-          if (done) return;
+          if (done || closed || finished) return;
           if (misses++ < 40) return;
           send('error', { message: '该轨迹还没有可读事件：' + roundId });
           stop();
           if (!res.writableEnded) res.end();
         })
         .catch(() => stop());
-    }, pollMs);
-    timer.unref?.();
+    };
+    if (!pushActive()) {
+      timer = setInterval(tick, pollMs);
+      timer.unref?.();
+    }
   }
 
   async function handleStatic(res, relative) {
@@ -473,6 +544,13 @@ export function createCascadeHandler(options = {}) {
     const run = path.match(/^\/api\/tasks\/([^/]+)\/run$/);
     if (req.method === 'POST' && run) {
       const outcome = await startRun(session, decodeURIComponent(run[1]), await readJsonBody(req));
+      sendJson(res, outcome.status ?? 200, outcome);
+      return undefined;
+    }
+
+    const cancelRoute = path.match(/^\/api\/tasks\/([^/]+)\/cancel$/);
+    if (req.method === 'POST' && cancelRoute) {
+      const outcome = await cancelRun(session, decodeURIComponent(cancelRoute[1]));
       sendJson(res, outcome.status ?? 200, outcome);
       return undefined;
     }
@@ -599,5 +677,10 @@ export function createCascadeHandler(options = {}) {
     /** 任务状态口径给测试用，避免两处各写一份。 */
     statuses: TASK_STATUS,
     models: DEFAULT_POOL,
+    /** 运行登记处：宿主与 CLI 共用同一份，取消与订阅才不会各管各的。 */
+    runs,
+    dispose() {
+      if (unobserve) unobserve();
+    },
   };
 }

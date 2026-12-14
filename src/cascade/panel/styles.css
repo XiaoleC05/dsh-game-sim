@@ -352,6 +352,18 @@ a:hover {
   background: var(--surface-2);
 }
 
+/* 高危写操作：与只读跳转在颜色上拉开距离，待确认态再加实心背景。 */
+.btn-danger {
+  border-color: var(--bad);
+  color: var(--bad);
+  background: var(--bad-soft);
+}
+
+.btn-danger:hover:not(:disabled) {
+  background: var(--bad);
+  color: #ffffff;
+}
+
 .btn[aria-pressed="true"] {
   border-color: var(--accent);
   color: var(--accent);
