@@ -4,6 +4,7 @@
  */
 import { createServer } from 'node:http';
 import { join } from 'node:path';
+import manifest from '../../package.json' with { type: 'json' };
 import { createStore, newRoundId } from './store.js';
 import { createEngine } from './engine.js';
 import { createGateway, pickPort } from './gateway/index.js';
@@ -24,8 +25,7 @@ import { answerTraceQuestion } from './panel/answer.js';
 export const PLUGIN_NAME = 'cascade';
 export const MOUNT_PATH = '/cascade';
 export const PANEL_ROUTE = '/cascade/panel-url';
-/** 与 package.json 的 version 保持一致，由 test/docs.consistency.test.js 钉住。 */
-export const VERSION = '0.9.0';
+export const VERSION = manifest.version;
 /** 模型发现最多等这么久，超时就先用兜底池启动，不让面板卡住。 */
 const POOL_DISCOVERY_WAIT_MS = 3_000;
 

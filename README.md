@@ -42,14 +42,17 @@ npm run accept:cascade           # 20 项离线验收，不联网
 
 ## 装进 DSH
 
-开发目录 `link` 进 profile 后：
+从 [GitHub Releases](https://github.com/XiaoleC05/dsh-game-sim/releases/latest) 下载 Assets 下的 `.tgz`，在下载目录执行安装命令。
 
-```
-plugin_manager { action: 'install_bundle', target: 'D:\05_Code\dsh-game-sim' }
-# 返回 application: restart-required
+```powershell
+dsh plugin add ./local-dsh-game-sim-0.9.1.tgz
 ```
 
-重启后有四个入口，都不需要 API Key：
+在 DSH 插件管理页也可添加安装包的绝对路径。开发时用源码目录的绝对路径。安装结果为 `applied` 时立即生效，为 `restart-required` 时按提示重启。
+
+升级前备份自定义配置和任务数据。安装时如返回 `already-installed`，在同一 profile 中移除旧包后再添加新版。
+
+插件激活后有四个入口，离线使用无需 API Key。
 
 | 入口 | 形态 | 作用 |
 |---|---|---|
@@ -147,25 +150,24 @@ test/                  单元、集成、视图级与依赖守卫
 | [docs/CASCADE.md](docs/CASCADE.md) | 级联规则、状态机、落盘、指标口径、评测方法、已知限制 |
 | [docs/API.md](docs/API.md) | HTTP 接口全表、SSE 事件、鉴权与错误码 |
 | [docs/CONFIG.md](docs/CONFIG.md) | 配置项、环境变量、通道选择、限额、CLI、落盘位置 |
-| [CONTRIBUTING.md](CONTRIBUTING.md) | 开发环境、测试、提交与 PR 规范 |
-| [ROADMAP.md](ROADMAP.md) | 已完成、待补、需要外部条件才能做的事 |
+| [CONTRIBUTING.md](https://github.com/XiaoleC05/dsh-game-sim/blob/main/CONTRIBUTING.md) | 开发环境、测试、提交与 PR 规范 |
+| [ROADMAP.md](https://github.com/XiaoleC05/dsh-game-sim/blob/main/ROADMAP.md) | 已完成、待补、需要外部条件才能做的事 |
 | [CHANGELOG.md](CHANGELOG.md) | 版本变更 |
 
 ## 项目状态
 
-活跃维护，版本 0.9.0。核心管线、控制面板、评测与离线验收均已可用并有测试覆盖。
+当前版本为 0.9.1。
 
-**当前边界**（详见 [docs/CASCADE.md](docs/CASCADE.md) 与 [ROADMAP.md](ROADMAP.md)）：
+限制见 [docs/CASCADE.md](docs/CASCADE.md)。
 
 - 仓库里所有评测数字都来自离线 `sim` 通道。真实模型重跑需要你自己的 API Key 或宿主 llm 服务，本仓库不附带任何实测模型结果。
 - 32 个用例只够证明管线与口径成立，不足以下统计结论。
 - 浏览器页签的实际长相只能在真机 DSH 里看；仓库测试守住的是接口契约与静态资源可达性。
 - 断点续接覆盖「节点已完成、进程重启后重跑剩余节点」，不支持模型调用中途打断续跑。
-- 插件安装后要重启 DSH，命令、工具、页签才出现在运行中的会话里。
 
 ## 贡献
 
-见 [CONTRIBUTING.md](CONTRIBUTING.md)。协作边界见 [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md)。
+贡献流程和协作规则见 [CONTRIBUTING.md](https://github.com/XiaoleC05/dsh-game-sim/blob/main/CONTRIBUTING.md) 与 [CODE_OF_CONDUCT.md](https://github.com/XiaoleC05/dsh-game-sim/blob/main/CODE_OF_CONDUCT.md)。
 
 ## 协议
 

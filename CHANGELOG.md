@@ -2,6 +2,11 @@
 
 遵循 [Conventional Commits](https://www.conventionalcommits.org/) 与 [SemVer](https://semver.org/lang/zh-CN/)。`feat` → minor，`fix` → patch，`!` 或 `BREAKING CHANGE` → major。
 
+## 0.9.1 — 2026-12-16
+
+- 任务详情每轮读取一次快照。已结束的轨迹仍可恢复，并按创建时间返回。关联 #34。
+- GitHub Release 提供一份 DSH 安装包。包内保留运行文件、许可证和使用文档。运行时版本直接读取包清单。关联 #35。
+
 ## 0.9.0 — 2026-12-15
 
 把文档承诺但代码没兑现的部分补齐，并修掉三个静默失效的真缺陷。

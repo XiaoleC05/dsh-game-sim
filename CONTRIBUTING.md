@@ -89,6 +89,10 @@ npm test && npm run accept:cascade
 
 过时的示例比没有示例更伤信任。`test/docs.consistency.test.js` 会钉住版本号、用例数与接口表覆盖。
 
+## 打包
+
+在通过 CI 的默认分支上运行 `npm pack --dry-run` 检查文件清单，再运行 `npm pack` 生成安装包。每个 Release 上传一份对应版本的 `.tgz`。贡献指南、行为准则和路线图由仓库提供。
+
 ## 报问题
 
 开 issue 时请带：复现命令、实际输出、期望输出、通道（`sim` / `dsh` / `relay` / `anthropic`）、Node 版本。涉及轨迹的问题请附 `.cascade/tasks/<taskId>/rounds/<roundId>/trace.jsonl` 的相关片段——注意先删掉里面的敏感内容。

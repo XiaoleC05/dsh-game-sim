@@ -37,9 +37,10 @@ test('manifest：exports 只有协同推演，dsh 段声明 patch 与 web client
   assert.equal(pkg.dsh.bundle.patch, './cordis.patch.yml');
   assert.equal(pkg.dsh.client.platform, 'web');
   assert.deepEqual(pkg.dsh.client.inject, ['@deepseek-ai/dsh-client-ui-sidebar', '@deepseek-ai/dsh-client-ui-layout']);
-  for (const required of ['index.js', 'client.js', 'cordis.patch.yml', 'src', 'locale/*.json', 'icon.svg']) {
-    assert.ok(pkg.files.includes(required), 'files 缺少 ' + required);
-  }
+  assert.deepEqual(new Set(pkg.files), new Set([
+    'index.js', 'client.js', 'cordis.patch.yml', 'bin/cascade.js', 'src/cascade',
+    'locale/*.json', 'icon.svg', 'docs/API.md', 'docs/CASCADE.md', 'docs/CONFIG.md', 'CHANGELOG.md',
+  ]));
   assert.equal(pkg.engines.dsh, '>=0.2.2-rc.5');
   for (const script of Object.keys(pkg.scripts)) {
     assert.equal(/gamesim|accept:(converge|artifacts|panel|llm|host|live)/.test(script), false, '残留脚本 ' + script);

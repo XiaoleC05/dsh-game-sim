@@ -1,6 +1,6 @@
 {
   "name": "@local/dsh-game-sim",
-  "version": "0.9.0",
+  "version": "0.9.1",
   "private": true,
   "type": "module",
   "description": "多模型协同推演：一个模型提案、几个模型串联审查、链末裁决，全 PASS 早停，异议留痕可回放，离线可跑。",
@@ -29,17 +29,14 @@
     "index.js",
     "client.js",
     "cordis.patch.yml",
-    "bin",
-    "src",
+    "bin/cascade.js",
+    "src/cascade",
     "locale/*.json",
     "icon.svg",
-    "docs",
-    "README.md",
-    "CHANGELOG.md",
-    "CONTRIBUTING.md",
-    "CODE_OF_CONDUCT.md",
-    "ROADMAP.md",
-    "LICENSE"
+    "docs/API.md",
+    "docs/CASCADE.md",
+    "docs/CONFIG.md",
+    "CHANGELOG.md"
   ],
   "scripts": {
     "test": "node --test \"test/**/*.test.js\"",

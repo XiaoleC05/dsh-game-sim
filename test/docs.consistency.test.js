@@ -62,10 +62,12 @@ test('docs: CONFIG.md 覆盖 index.js 透传的每个配置项', async () => {
   assert.deepEqual(missing, [], 'CONFIG.md 缺少这些配置项：' + missing.join('、'));
 });
 
-test('docs: README 链接的文档都存在，新增文档就位', async () => {
+test('docs: README 的随包文档链接完整，仓库文档就位', async () => {
   const readme = await read('README.md');
-  const links = [...readme.matchAll(/\]\(([^)#]+\.md)\)/g)].map((match) => match[1]);
-  assert.ok(links.length >= 6, 'README 应链接到分层文档');
+  const links = new Set([...readme.matchAll(/\]\(([^):#]+\.md)\)/g)].map((match) => match[1]));
+  for (const file of ['docs/CASCADE.md', 'docs/API.md', 'docs/CONFIG.md', 'CHANGELOG.md']) {
+    assert.ok(links.has(file), 'README 缺少随包文档链接：' + file);
+  }
   for (const link of links) {
     const text = await read(link).catch(() => null);
     assert.ok(text !== null, 'README 链接的文档不存在：' + link);
