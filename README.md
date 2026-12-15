@@ -36,7 +36,7 @@ node bin/cascade.js panel        # http://127.0.0.1:57510/panel/
 验证安装：
 
 ```bash
-npm test                         # 191 项单元/集成测试
+npm test                         # 192 项单元/集成测试
 npm run accept:cascade           # 20 项离线验收，不联网
 ```
 

@@ -280,26 +280,33 @@ export function createStore(options = {}) {
       return readJsonLines(join(roundDir(taskId, roundId), 'replay.jsonl'));
     },
 
-    async listRounds(taskId) {
+    async listRounds(taskId, { includeSnapshots = false } = {}) {
+      let dir;
+      let dirents;
       try {
-        const dirents = await readdir(join(taskDir(taskId), 'rounds'), { withFileTypes: true });
-        const rows = [];
-        for (const dirent of dirents) {
-          if (!dirent.isDirectory()) continue;
-          // 列表只要状态与序号，读缓存即可；别为每行触发一次事件流折叠。
-        const snapshot = await readJson(join(taskDir(taskId), 'rounds', dirent.name, 'snapshot.json'), null);
-          rows.push({
-            roundId: dirent.name,
-            status: snapshot?.status ?? 'running',
-            index: snapshot?.index ?? null,
-            earlyStop: snapshot?.earlyStop ?? null,
-            updatedAt: snapshot?.createdAt ?? null,
-          });
-        }
-        return rows.sort((a, b) => String(a.updatedAt).localeCompare(String(b.updatedAt)));
+        dir = join(taskDir(taskId), 'rounds');
+        dirents = await readdir(dir, { withFileTypes: true });
       } catch {
         return [];
       }
+      const rows = [];
+      for (const dirent of dirents) {
+        if (!dirent.isDirectory()) continue;
+        // 仅在需要完整快照时尝试重建。
+        const snapshot = includeSnapshots
+          ? await store.readSnapshot(taskId, dirent.name)
+          : await readJson(join(dir, dirent.name, 'snapshot.json'), null);
+        const row = {
+          roundId: dirent.name,
+          status: snapshot?.status ?? 'running',
+          index: snapshot?.index ?? null,
+          earlyStop: snapshot?.earlyStop ?? null,
+          updatedAt: snapshot?.createdAt ?? null,
+        };
+        if (includeSnapshots) row.snapshot = snapshot;
+        rows.push(row);
+      }
+      return rows.sort((a, b) => String(a.updatedAt).localeCompare(String(b.updatedAt)));
     },
 
     // ---- 审计留痕 ----

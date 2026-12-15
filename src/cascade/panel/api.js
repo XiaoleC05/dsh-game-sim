@@ -252,11 +252,7 @@ export function createCascadeHandler(options = {}) {
   async function taskDetail(session, taskId) {
     const task = await readTaskOrThrow(taskId);
     assertRead(session, task);
-    const rounds = await store.listRounds(taskId);
-    const snapshots = [];
-    for (const row of rounds) {
-      snapshots.push(await store.readSnapshot(taskId, row.roundId));
-    }
+    const rounds = await store.listRounds(taskId, { includeSnapshots: true });
     return {
       ok: true,
       task: {
@@ -264,7 +260,7 @@ export function createCascadeHandler(options = {}) {
         canWrite: canWrite(session, task),
         skill: resolveSkill(task.skillId, task.skillOverride),
       },
-      rounds: snapshots.filter(Boolean).map(roundSummary),
+      rounds: rounds.map(({ snapshot }) => roundSummary(snapshot)).filter(Boolean),
     };
   }
 

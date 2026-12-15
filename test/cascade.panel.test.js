@@ -1,7 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
-import { mkdtemp } from 'node:fs/promises';
+import fs, { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -162,6 +163,43 @@ test('panel 任务：创建、列表、详情与 404', async () => {
     assert.match(badQueue.body.message, /模型|队列/);
   } finally {
     await app.close();
+  }
+});
+
+test('panel 任务详情每轮只读一次快照，恢复后按创建时间排列', async (t) => {
+  const app = await boot();
+  try {
+    const { body: { task } } = await api(app, '/api/tasks', { method: 'POST', body: JSON.stringify(taskBody()) });
+    const { latest: older } = await app.engine.run(await app.store.readTask(task.id));
+    const newer = { ...older, roundId: 'newer', createdAt: new Date(Date.parse(older.createdAt) + 60_000).toISOString() };
+    const newerPath = await app.store.writeSnapshot(task.id, newer.roundId, newer);
+    const olderPath = join(app.store.roundDir(task.id, older.roundId), 'snapshot.json');
+    await writeFile(olderPath, '{"nodes": [', 'utf8');
+    await app.store.appendEvent(task.id, 'unfinished', { type: 'round.start' });
+
+    const reads = new Map([[olderPath, 0], [newerPath, 0]]);
+    const readFile = fs.readFile;
+    const spy = t.mock.method(fs, 'readFile', (path, ...args) => {
+      if (reads.has(path)) reads.set(path, reads.get(path) + 1);
+      return readFile(path, ...args);
+    });
+    syncBuiltinESMExports();
+    try {
+      const { status, body } = await api(app, '/api/tasks/' + task.id);
+      assert.equal(status, 200);
+      assert.equal(reads.get(newerPath), 1);
+      assert.equal(reads.get(olderPath), 1);
+      assert.deepEqual(body.rounds.map(({ roundId }) => roundId), [older.roundId, newer.roundId]);
+      assert.equal(body.rounds[0].rebuilt, true);
+      assert.equal(body.rounds[0].final.body, older.final.body);
+      assert.deepEqual(body.rounds[1].metrics, newer.metrics);
+    } finally {
+      spy.mock.restore();
+      syncBuiltinESMExports();
+    }
+  } finally {
+    await app.close();
+    await rm(app.workspace, { recursive: true, force: true });
   }
 });
 
