@@ -29,6 +29,23 @@ export const VERSION = manifest.version;
 /** 模型发现最多等这么久，超时就先用兜底池启动，不让面板卡住。 */
 const POOL_DISCOVERY_WAIT_MS = 3_000;
 
+/**
+ * DSH 0.3 的工具输出契约：execute 返回规范 JSON，render 投影成模型可见文本。
+ * 规范值保留 { text, value } 形状，程序调用方仍从 value 读结构化结果。
+ */
+const TEXT_OUTPUT = Object.freeze({
+  schema: {
+    type: 'object',
+    additionalProperties: false,
+    properties: {
+      text: { type: 'string' },
+      value: {},
+    },
+    required: ['text', 'value'],
+  },
+  render: (_args, result) => [{ type: 'text', text: result.text }],
+});
+
 /** 通道的中文名，面板和报告共用一份。 */
 export const CHANNEL_LABEL = Object.freeze({
   dsh: '宿主模型',
@@ -227,7 +244,7 @@ export function createCascadeHostPlugin(ctx, config = {}) {
   }
 
   /** 工具里跑一局：默认取场景默认技能与队列，允许显式覆盖。 */
-  async function runOne(input, agent) {
+  async function runOne(input, agent, signal) {
     const workspace = resolveWorkspace(agent, config);
     const entry = await ensurePool(contextFor(workspace));
     const scenarioId = String(input?.scenarioId ?? 'architecture');
@@ -258,10 +275,21 @@ export function createCascadeHostPlugin(ctx, config = {}) {
     // 命令与工具起的局也登记：面板同样能实时看到、也能中止。
     const roundId = newRoundId(task.id, 'r1');
     const handle = entry.runs.begin(task.id, roundId);
+    // 宿主取消工具/命令时，同步到运行登记处，面板与落盘状态一致。
+    let releaseAbort = null;
+    if (signal && typeof signal.addEventListener === 'function') {
+      const cancel = () => entry.runs.cancel(task.id);
+      if (signal.aborted) cancel();
+      else {
+        signal.addEventListener('abort', cancel, { once: true });
+        releaseAbort = () => signal.removeEventListener('abort', cancel);
+      }
+    }
     try {
       const { latest } = await entry.engine.run(task, { roundId, signal: handle.signal, onDelta: handle.onDelta });
       return { task, round: latest, entry };
     } finally {
+      releaseAbort?.();
       handle.end();
     }
   }
@@ -285,13 +313,13 @@ export function createCascadeHostPlugin(ctx, config = {}) {
       name: 'cascade',
       description: '用一句话起一次多模型级联推演，返回轨迹与最终方案摘要',
       input: { hint: '<一句话问题，例如：单体订单系统要不要拆微服务？半年内交付>' },
-      handler: async ({ agent, rawInput }) => {
+      handler: async ({ agent, rawInput, signal }) => {
         const question = String(rawInput ?? '').trim();
         if (!question) {
           return { kind: 'error', text: '用法：/cascade <问题>；例如 /cascade 单体订单系统要不要拆微服务？' };
         }
         try {
-          const { task, round } = await runOne({ question }, agent);
+          const { task, round } = await runOne({ question }, agent, signal);
           const report = buildReport(round, task, {
             scenarioName: SCENARIOS[task.scenarioId]?.name,
             skillName: SKILLS[task.skillId]?.name,
@@ -378,8 +406,9 @@ export function createCascadeHostPlugin(ctx, config = {}) {
           },
           required: ['question'],
         },
+        output: TEXT_OUTPUT,
         execute: async (input, context) => {
-          const { task, round } = await runOne(input, context?.agent ?? null);
+          const { task, round } = await runOne(input, context?.agent ?? null, context?.signal);
           return {
             text: ['任务 ' + task.id, statusSummary(round), '', round.final?.body ?? ''].join('\n'),
             value: { taskId: task.id, roundId: round.roundId, metrics: round.metrics, final: round.final?.body ?? '' },
@@ -395,6 +424,7 @@ export function createCascadeHostPlugin(ctx, config = {}) {
           properties: { taskId: { type: 'string', description: '要中止的任务 id' } },
           required: ['taskId'],
         },
+        output: TEXT_OUTPUT,
         execute: async (input, context) => {
           const entry = contextFor(resolveWorkspace(context?.agent ?? null, config));
           const taskId = String(input?.taskId ?? '');
@@ -412,6 +442,7 @@ export function createCascadeHostPlugin(ctx, config = {}) {
         name: 'cascade_list',
         description: '列出当前工作区的级联推演任务。',
         parameters: { type: 'object', additionalProperties: false, properties: {}, required: [] },
+        output: TEXT_OUTPUT,
         execute: async (input, context) => {
           const entry = contextFor(resolveWorkspace(context?.agent ?? null, config));
           const tasks = await entry.store.listTasks();
@@ -430,6 +461,7 @@ export function createCascadeHostPlugin(ctx, config = {}) {
           properties: { taskId: { type: 'string' }, roundId: { type: 'string' } },
           required: ['taskId'],
         },
+        output: TEXT_OUTPUT,
         execute: async (input, context) => {
           const entry = contextFor(resolveWorkspace(context?.agent ?? null, config));
           const task = await entry.store.readTask(String(input?.taskId ?? ''));
@@ -458,6 +490,7 @@ export function createCascadeHostPlugin(ctx, config = {}) {
           },
           required: ['taskId', 'question'],
         },
+        output: TEXT_OUTPUT,
         execute: async (input, context) => {
           const entry = contextFor(resolveWorkspace(context?.agent ?? null, config));
           const task = await entry.store.readTask(String(input?.taskId ?? ''));
@@ -485,6 +518,7 @@ export function createCascadeHostPlugin(ctx, config = {}) {
           },
           required: [],
         },
+        output: TEXT_OUTPUT,
         execute: async (input, context) => {
           const workspace = resolveWorkspace(context?.agent ?? null, config);
           // 评测也要用真实路由与已发现的池，否则队列名对不上宿主，直接落回离线模拟。

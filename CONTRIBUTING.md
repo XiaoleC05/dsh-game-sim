@@ -8,7 +8,7 @@
 node --version          # 需要 >= 22
 git clone https://github.com/XiaoleC05/dsh-game-sim.git
 cd dsh-game-sim
-npm test                # 192 项单元/集成/视图级测试
+npm test                # 193 项单元/集成/视图级测试
 npm run accept:cascade  # 20 项离线验收，不联网
 ```
 

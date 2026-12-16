@@ -36,16 +36,18 @@ node bin/cascade.js panel        # http://127.0.0.1:57510/panel/
 验证安装：
 
 ```bash
-npm test                         # 192 项单元/集成测试
+npm test                         # 193 项单元/集成测试
 npm run accept:cascade           # 20 项离线验收，不联网
 ```
 
 ## 装进 DSH
 
+需要 DSH `0.3.0-rc.3` 或更高的 `0.3.x`；更早的 `0.2.x` 请继续用插件的 `0.9.1`。
+
 从 [GitHub Releases](https://github.com/XiaoleC05/dsh-game-sim/releases/latest) 下载 Assets 下的 `.tgz`，在下载目录执行安装命令。
 
 ```powershell
-dsh plugin add ./local-dsh-game-sim-0.9.1.tgz
+dsh plugin add ./local-dsh-game-sim-0.10.0.tgz
 ```
 
 在 DSH 插件管理页也可添加安装包的绝对路径。开发时用源码目录的绝对路径。安装结果为 `applied` 时立即生效，为 `restart-required` 时按提示重启。
@@ -156,7 +158,7 @@ test/                  单元、集成、视图级与依赖守卫
 
 ## 项目状态
 
-当前版本为 0.9.1。
+当前版本为 0.10.0，适配 DSH `0.3.0-rc.3` 的插件工具契约。
 
 限制见 [docs/CASCADE.md](docs/CASCADE.md)。
 

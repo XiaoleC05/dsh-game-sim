@@ -26,6 +26,10 @@ function fakeContext(options = {}) {
     tools: {
       register(definition) {
         if (options.toolsThrow && definition.name === options.toolsThrow) throw new Error('工具名冲突');
+        // 照 DSH 0.3 的 assertToolDefinition：没有 output 声明直接拒绝注册。
+        if (!definition.output || typeof definition.output.schema !== 'object' || typeof definition.output.render !== 'function') {
+          throw new TypeError(`tool "${definition.name}" must declare output { schema, render, presentationMeta? }`);
+        }
         tools.push(definition);
         return () => {
           const index = tools.indexOf(definition);
@@ -49,6 +53,19 @@ function fakeContext(options = {}) {
   return { ctx, commands, tools, routes, warnings };
 }
 
+/** 按 DSH 0.3 的流水线语义取工具结果：execute 给规范值，模型只看到 render 的文本块。 */
+async function callTool(tools, name, args = {}, exec = { agent: null }) {
+  const tool = tools.find((item) => item.name === name);
+  assert.ok(tool, '缺少工具 ' + name);
+  const canonical = await tool.execute(args, exec);
+  assert.equal(typeof canonical?.text, 'string', name + ' 的规范值必须带 text');
+  assert.ok(Object.hasOwn(canonical, 'value'), name + ' 的规范值必须带 value');
+  const content = tool.output.render(args, canonical);
+  assert.ok(Array.isArray(content) && content.length > 0, name + ' 的 render 必须返回非空内容块');
+  assert.ok(content.every((block) => block?.type === 'text' && typeof block.text === 'string'), name + ' 的 render 只能产出文本块');
+  return { text: content.map((block) => block.text).join(''), canonical };
+}
+
 test('host: 注册命令、工具与两条面板路由', async () => {
   const workspace = await mkdtemp(join(tmpdir(), 'cascade-host-'));
   const { ctx, commands, tools, routes } = fakeContext();
@@ -57,12 +74,16 @@ test('host: 注册命令、工具与两条面板路由', async () => {
 
   assert.deepEqual(commands.map((item) => item.name), ['cascade', 'cascade.list', 'cascade.show']);
   const toolNames = tools.map((item) => item.name);
-  for (const name of ['cascade_run', 'cascade_list', 'cascade_report', 'cascade_ask', 'cascade_eval']) {
+  for (const name of ['cascade_run', 'cascade_cancel', 'cascade_list', 'cascade_report', 'cascade_ask', 'cascade_eval']) {
     assert.ok(toolNames.includes(name), '缺少工具 ' + name);
   }
   for (const tool of tools) {
     assert.equal(tool.parameters.type, 'object', tool.name);
     assert.equal(typeof tool.execute, 'function', tool.name);
+    // DSH 0.3 注册网关：output 缺失会抛 TypeError，工具静默消失。
+    assert.equal(tool.output.schema.type, 'object', tool.name + ' 缺 output.schema');
+    assert.deepEqual(tool.output.schema.required, ['text', 'value'], tool.name + ' 的规范值字段不全');
+    assert.deepEqual(tool.output.render({}, { text: '摘要', value: { ok: true } }), [{ type: 'text', text: '摘要' }], tool.name + ' 的 render 要投影文本块');
   }
   const prefix = routes.find((route) => route.path === MOUNT_PATH);
   assert.ok(prefix, '应挂载 /cascade 前缀');
@@ -169,27 +190,18 @@ test('host: 工具跑一局并返回可读摘要，report 与 ask 复用同一�
   const plugin = createCascadeHostPlugin(ctx, { workspace, channel: 'sim', route: false, panel: false });
   const dispose = await plugin.activate();
 
-  const run = await tools.find((item) => item.name === 'cascade_run').execute(
-    { question: '核心支付链路大促当天 30% 超时，第一小时怎么处置？', scenarioId: 'crisis' },
-    { agent: null },
-  );
+  const run = await callTool(tools, 'cascade_run', { question: '核心支付链路大促当天 30% 超时，第一小时怎么处置？', scenarioId: 'crisis' });
   assert.match(run.text, /轨迹/);
-  assert.ok(run.value.taskId);
-  assert.ok(run.value.roundId);
+  assert.ok(run.canonical.value.taskId);
+  assert.ok(run.canonical.value.roundId);
 
-  const report = await tools.find((item) => item.name === 'cascade_report').execute(
-    { taskId: run.value.taskId, roundId: run.value.roundId },
-    { agent: null },
-  );
+  const report = await callTool(tools, 'cascade_report', { taskId: run.canonical.value.taskId, roundId: run.canonical.value.roundId });
   assert.match(report.text, /决策报告|异议/);
 
-  const ask = await tools.find((item) => item.name === 'cascade_ask').execute(
-    { taskId: run.value.taskId, question: '这局闭环率是多少' },
-    { agent: null },
-  );
+  const ask = await callTool(tools, 'cascade_ask', { taskId: run.canonical.value.taskId, question: '这局闭环率是多少' });
   assert.match(ask.text, /闭环率/);
 
-  const missing = await tools.find((item) => item.name === 'cascade_report').execute({ taskId: 'nope' }, { agent: null });
+  const missing = await callTool(tools, 'cascade_report', { taskId: 'nope' });
   assert.match(missing.text, /找不到/);
   await dispose();
 });
@@ -268,15 +280,13 @@ test('host: 走宿主真实通道跑完一局，每个节点都带上 provider �
   const plugin = createCascadeHostPlugin(ctx, { workspace, channel: 'dsh', route: false, panel: false });
   const dispose = await plugin.activate();
   try {
-    const runTool = tools.find((tool) => tool.name === 'cascade_run');
-    assert.ok(runTool, '缺少 cascade_run 工具');
-    const run = await runTool.execute({
+    const run = await callTool(tools, 'cascade_run', {
       question: '订单库要不要拆？',
       scenarioId: 'architecture',
       models: ['codex/gpt-6.1-sol', 'claude-code/claude-opus-5-5', 'deepseek-account/deepseek-flash'],
-    }, { agent: null });
+    });
 
-    assert.ok(run.value.taskId, '应返回 taskId');
+    assert.ok(run.canonical.value.taskId, '应返回 taskId');
     assert.match(run.text, /轨迹/);
     // 审查节点可能因为风险条数不够而重试一次，所以只要求至少三次真实请求。
     assert.ok(calls.length >= 3, '提案、审查、裁决三个节点都该发出请求，实际 ' + calls.length);
@@ -293,5 +303,58 @@ test('host: 走宿主真实通道跑完一局，每个节点都带上 provider �
     ]);
   } finally {
     await dispose();
+  }
+});
+
+test('host: 宿主 signal 中止时，cascade_run 工具与 /cascade 命令都落成 cancelled', async () => {
+  for (const via of ['tool', 'command']) {
+    const workspace = await mkdtemp(join(tmpdir(), 'cascade-host-abort-'));
+    let markStarted;
+    const started = new Promise((resolve) => { markStarted = resolve; });
+    const llm = {
+      listProviders: () => [{ id: 'slow' }],
+      listModels: async () => [
+        { id: 'node-a', name: 'Node A' },
+        { id: 'node-b', name: 'Node B' },
+        { id: 'node-c', name: 'Node C' },
+        { id: 'node-d', name: 'Node D' },
+      ],
+      async *stream(request) {
+        markStarted();
+        await new Promise((_resolve, reject) => {
+          const abort = () => reject(Object.assign(new Error('aborted'), { name: 'AbortError' }));
+          if (request.signal?.aborted) abort();
+          else request.signal?.addEventListener('abort', abort, { once: true });
+        });
+        yield { type: 'finish' };
+      },
+    };
+    const { ctx, tools, commands } = fakeContext();
+    ctx.llm = llm;
+    ctx.get = (name) => ctx[name];
+    const plugin = createCascadeHostPlugin(ctx, { workspace, channel: 'dsh', route: false, panel: false });
+    const dispose = await plugin.activate();
+    try {
+      const controller = new AbortController();
+      const pending = via === 'tool'
+        ? callTool(tools, 'cascade_run', {
+          question: '订单库要不要拆？',
+          scenarioId: 'architecture',
+          models: ['slow/node-a', 'slow/node-b', 'slow/node-c'],
+        }, { agent: null, signal: controller.signal })
+        : commands.find((item) => item.name === 'cascade').handler({
+          agent: null,
+          rawInput: '订单库要不要拆？',
+          signal: controller.signal,
+        });
+      await started;
+      controller.abort();
+      await pending;
+      const tasks = await plugin.contextFor(workspace).store.listTasks();
+      assert.equal(tasks.length, 1, via + ' 应该落一条任务');
+      assert.equal(tasks[0].status, 'cancelled', via + ' 应把宿主取消落成 cancelled');
+    } finally {
+      await dispose();
+    }
   }
 });

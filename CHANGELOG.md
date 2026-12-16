@@ -2,6 +2,16 @@
 
 遵循 [Conventional Commits](https://www.conventionalcommits.org/) 与 [SemVer](https://semver.org/lang/zh-CN/)。`feat` → minor，`fix` → patch，`!` 或 `BREAKING CHANGE` → major。
 
+## 0.10.0 — 2026-12-16
+
+适配 DSH `0.3.0-rc.3` 的插件契约。仍在使用 DSH 0.2.x 的请留在 0.9.1。
+
+### 变更
+
+- **工具输出契约**：DSH 0.3 的 `ctx.tools.register` 要求工具声明 `output { schema, render }`，`execute` 返回规范 JSON 值。六个 `cascade_*` 工具补齐声明，`render` 继续把摘要与报告作为文本块交给模型，程序调用方从规范值读 `{ text, value }`。0.9.1 在 0.3 上六个工具全部注册失败，只留下 `cascade.tool.failed` 警告，模型看不到工具。（#36）
+- **取消信号**：`cascade_run` 工具接收 `exec.signal`，`/cascade` 命令接收宿主 `signal`，中止时同步到运行登记处，任务与轨迹落 `cancelled`；面板中止行为不变。（#36）
+- **支持范围**：`engines.dsh` 从 `>=0.2.2-rc.5` 收紧到 `^0.3.0-rc.3`；命令、WebServer、宿主 llm 通道与 web client 声明经核对无需改动。（#36）
+
 ## 0.9.1 — 2026-12-16
 
 - 任务详情每轮读取一次快照。已结束的轨迹仍可恢复，并按创建时间返回。关联 #34。
