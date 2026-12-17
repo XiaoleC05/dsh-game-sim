@@ -53,13 +53,18 @@ test('docs: API.md 覆盖 api.js 里的每一个接口', async () => {
   assert.deepEqual(missing, [], 'API.md 缺少这些接口：' + missing.join('、'));
 });
 
-test('docs: CONFIG.md 覆盖 index.js 透传的每个配置项', async () => {
+test('docs: CONFIG.md 与 index.js 透传的配置项双向一致', async () => {
   const index = await read('index.js');
   const config = await read('docs/CONFIG.md');
   const keys = [...index.matchAll(/^\s{8}([a-zA-Z]+): cascadeSettings\./gm)].map((match) => match[1]);
   assert.ok(keys.length >= 12, '抽出的配置项数量异常：' + keys.length);
   const missing = keys.filter((key) => !config.includes('`' + key + '`'));
   assert.deepEqual(missing, [], 'CONFIG.md 缺少这些配置项：' + missing.join('、'));
+  const table = config.slice(0, config.indexOf('## 环境变量'));
+  const documented = [...table.matchAll(/^\| `([a-zA-Z]+)` \|/gm)].map((match) => match[1]);
+  assert.ok(documented.length >= 14, 'CONFIG.md 配置表数量异常：' + documented.length);
+  const notForwarded = documented.filter((key) => !keys.includes(key));
+  assert.deepEqual(notForwarded, [], 'index.js 没有透传这些已文档化配置项：' + notForwarded.join('、'));
 });
 
 test('docs: README 的随包文档链接完整，仓库文档就位', async () => {
@@ -103,4 +108,25 @@ test('docs: 产物路径与 roundId 格式与 store 实际行为一致', async (
     assert.match(doc, /task-.*-r1-/, 'roundId 格式要写实际形状');
   }
   assert.doesNotMatch(cascade, /形如 `r1`、`r2`/);
+});
+test('docs: README 写明六个协作入口、iframe hash 与可选服务', async () => {
+  const readme = await read('README.md');
+  for (const label of ['同题对比', '智能分工', '接力复核', '协同推演', '模型评测', '历史']) {
+    assert.ok(readme.includes(label), 'README 缺少协作入口：' + label);
+  }
+  for (const hash of ['#/setup', '#/eval', '#/history']) {
+    assert.ok(readme.includes(hash), 'README 缺少 iframe 定位：' + hash);
+  }
+  assert.match(readme, /overview\.tasks/);
+  assert.match(readme, /collaborationNavigation/);
+  assert.match(readme, /dshWorkbenchSummaries/);
+  const cascade = await read('docs/CASCADE.md');
+  assert.match(cascade, /多模型协作/);
+  assert.match(cascade, /#\/setup/);
+  assert.match(readme, /cascade-list/);
+  assert.match(readme, /cascade-show/);
+  assert.match(cascade, /cascade-list/);
+  assert.match(cascade, /cascade-show/);
+  assert.equal(readme.includes('cascade.list'), false, '命令名不能含点');
+  assert.equal(cascade.includes('cascade.list'), false, '命令名不能含点');
 });

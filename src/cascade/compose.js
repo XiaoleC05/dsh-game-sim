@@ -107,6 +107,10 @@ export function buildReport(round, task, options = {}) {
   const nodes = round.nodes ?? [];
   const metrics = round.metrics ?? {};
   const lines = [];
+  const channel = round.channel ?? options.channel ?? '未记录';
+  const channelRequested = round.channelRequested ?? options.channelRequested ?? null;
+  const channelFallback = Boolean(round.channelFallback ?? options.channelFallback ?? false);
+  const channelReason = round.channelReason ?? options.channelReason ?? null;
   lines.push('# 决策报告：' + (task.title || task.question.slice(0, 40)));
   lines.push('');
   lines.push(
@@ -119,11 +123,16 @@ export function buildReport(round, task, options = {}) {
       ' · 技能 ' +
       (options.skillName ?? task.skillId) +
       ' · 通道 ' +
-      (options.channel ?? '未记录') +
+      channel +
+      (channelFallback ? '（回落）' : '') +
       ' · 生成于 ' +
       (options.generatedAt ?? round.createdAt),
   );
   lines.push('');
+  if (channelRequested || channelFallback || channelReason) {
+    lines.push('> 通道来源：配置 ' + (channelRequested ?? '未记录') + ' · 实际 ' + channel + (channelFallback ? ' · fallback=true' : '') + (channelReason ? ' · 原因：' + channelReason : ''));
+    lines.push('');
+  }
 
   lines.push('## 1 议题与约束');
   lines.push('');

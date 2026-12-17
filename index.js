@@ -46,6 +46,7 @@ export function apply(ctx, config) {
       const plugin = createCascadeHostPlugin(ctx, {
         workspace: cascadeSettings.workspace || '',
         channel: cascadeSettings.channel ?? 'auto',
+        allowSimFallback: cascadeSettings.allowSimFallback === true,
         defaultProvider: cascadeSettings.defaultProvider || '',
         relayBaseUrl: cascadeSettings.relayBaseUrl,
         relayApiKey: cascadeSettings.relayApiKey,
@@ -57,6 +58,7 @@ export function apply(ctx, config) {
         requireAuth: cascadeSettings.requireAuth,
         verifyToken: cascadeSettings.verifyToken,
         panelPort: cascadeSettings.panelPort,
+        standaloneGraceMs: cascadeSettings.standaloneGraceMs,
         route: cascadeSettings.route,
         storageRoot: cascadeSettings.storageRoot,
       });

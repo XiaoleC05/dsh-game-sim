@@ -100,6 +100,7 @@ export function buildExperimentReport(result) {
   const lines = [];
   lines.push('# 定量对照评测报告');
   lines.push('');
+  const channelText = String(result.config?.channel ?? '') + (result.config?.channelFallback ? '（回落）' : '');
   lines.push(
     '> 运行 `' +
       result.runId +
@@ -108,13 +109,17 @@ export function buildExperimentReport(result) {
       ' 个 · 队列长度 ' +
       (result.config?.queueLength ?? '') +
       ' · 通道 ' +
-      (result.config?.channel ?? '') +
+      channelText +
       ' · ' +
       result.startedAt +
       ' → ' +
       result.finishedAt,
   );
   lines.push('');
+  if (result.config?.channelFallback || result.config?.channelRequested || result.config?.channelReason) {
+    lines.push('> 通道来源：配置 ' + (result.config?.channelRequested ?? '未记录') + ' · 实际 ' + String(result.config?.channel ?? '未记录') + (result.config?.channelFallback ? ' · fallback=true' : '') + (result.config?.channelReason ? ' · 原因：' + result.config.channelReason : ''));
+    lines.push('');
+  }
   if (String(result.config?.channel ?? '') === 'sim') {
     lines.push('> **离线模拟通道：以下所有数值由用例标注驱动，只证明管线与指标口径能跑通，不代表任何真实模型水平。换真实通道后必须重跑。**');
     lines.push('');
@@ -199,7 +204,7 @@ export function buildExperimentReport(result) {
   lines.push('');
   const caseCount = Number(result.config?.caseCount ?? 0);
   const channel = String(result.config?.channel ?? 'unknown');
-  lines.push('- 本次用例数 ' + caseCount + '，队列长度 ' + (result.config?.queueLength ?? '—') + '，通道 ' + channel + '，队列来源 ' + (result.config?.queueSource ?? '未记录') + '。');
+  lines.push('- 本次用例数 ' + caseCount + '，队列长度 ' + (result.config?.queueLength ?? '—') + '，通道 ' + channel + (result.config?.channelFallback ? '（回落：' + (result.config?.channelReason ?? '未记录') + '）' : '') + '，队列来源 ' + (result.config?.queueSource ?? '未记录') + '。');
   lines.push('- 每场景 ' + Math.round(caseCount / 4) + ' 例左右。这个量级只够证明管线可跑与口径成立，**不足以下统计结论**：组间差值可能来自用例抽样噪声，不要据此宣称某种机制「显著更好」。');
   lines.push('- 要下结论需要：扩大用例规模、固定随机种子重复多轮、报告置信区间，并在真实通道上重跑。');
   if (channel === 'sim') {

@@ -24,7 +24,11 @@ test('client.js 挂到右侧栏单个页签并通过动态地址连面板', asyn
   assert.match(source, /\/cascade\/panel-url/);
   assert.match(source, /iframe/);
   assert.equal(source.includes('/gamesim/'), false, '博弈推演已移除，不许残留');
-  assert.ok(source.split(String.fromCharCode(10)).length <= 80, 'client.js 应保持精简');
+  assert.match(source, /\/harness-settings/, '协作入口必须走 Harness owner RPC');
+  assert.match(source, /connection\.rpc\.call/, '必须经连接服务调用 RPC');
+  assert.equal(/fetch\(\s*['"]\/harness-settings/.test(source), false, '不许用 iframe 或 fetch 直连 Harness RPC');
+  assert.match(source, /collaborationNavigation/, '提供 Workbench 导航服务');
+  assert.match(source, /dshWorkbenchSummaries/, '可选注册 Workbench 摘要');
 });
 
 test('manifest：exports 只有协同推演，dsh 段声明 patch 与 web client', async () => {
@@ -36,7 +40,12 @@ test('manifest：exports 只有协同推演，dsh 段声明 patch 与 web client
   assert.equal(pkg.exports['./kernel'], undefined, './kernel 指向已删除的模块');
   assert.equal(pkg.dsh.bundle.patch, './cordis.patch.yml');
   assert.equal(pkg.dsh.client.platform, 'web');
-  assert.deepEqual(pkg.dsh.client.inject, ['@deepseek-ai/dsh-client-ui-sidebar', '@deepseek-ai/dsh-client-ui-layout']);
+  assert.deepEqual(pkg.dsh.client.inject, [
+    '@deepseek-ai/dsh-client-ui-sidebar',
+    '@deepseek-ai/dsh-client-ui-layout',
+    '@deepseek-ai/dsh-client-connection',
+    '@deepseek-ai/dsh-api-remotes',
+  ]);
   assert.deepEqual(new Set(pkg.files), new Set([
     'index.js', 'client.js', 'cordis.patch.yml', 'bin/cascade.js', 'src/cascade',
     'locale/*.json', 'icon.svg', 'docs/API.md', 'docs/CASCADE.md', 'docs/CONFIG.md', 'CHANGELOG.md',
@@ -59,7 +68,8 @@ test('bundle patch 只插入一行 cascade，命名与包名一致', async () =>
 test('locale 有中英标题与描述，icon 是 SVG', async () => {
   const zh = JSON.parse(await read('locale/zh.json'));
   const en = JSON.parse(await read('locale/en.json'));
-  assert.match(zh.meta.title, /协同推演/);
+  assert.match(zh.meta.title, /多模型协作/);
+  assert.match(en.meta.title, /collaboration/i);
   assert.ok(zh.meta.description.length > 20);
   assert.ok(en.meta.title.length > 3);
   assert.ok(en.meta.description.length > 20);

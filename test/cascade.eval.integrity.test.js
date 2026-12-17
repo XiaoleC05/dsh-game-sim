@@ -116,7 +116,12 @@ test('ports: 只设环境变量也能选中中转站与 Anthropic，空字符串
   try {
     clear();
     // cordis.patch.yml 里这些项默认是空字符串，不能挡住环境变量。
-    assert.equal(pickPort({ config: { channel: 'auto', relayBaseUrl: '', relayApiKey: '' } }).mode, 'sim');
+    const strict = pickPort({ config: { channel: 'auto', relayBaseUrl: '', relayApiKey: '' } });
+    assert.equal(strict.mode, 'unavailable');
+    assert.equal(strict.code, 'CHANNEL_UNAVAILABLE');
+    const fallback = pickPort({ config: { channel: 'auto', allowSimFallback: true, relayBaseUrl: '', relayApiKey: '' } });
+    assert.equal(fallback.mode, 'sim');
+    assert.equal(fallback.fallback, true);
 
     process.env.DSH_CASCADE_RELAY_BASE_URL = 'http://relay.env/v1';
     process.env.DSH_CASCADE_RELAY_API_KEY = 'env-key';
@@ -134,6 +139,37 @@ test('ports: 只设环境变量也能选中中转站与 Anthropic，空字符串
   } finally {
     clear();
     for (const [key, value] of saved) if (value !== undefined) process.env[key] = value;
+  }
+});
+
+test('eval: 请求真实通道不可用时预检失败，不创建 run 也不评分', async () => {
+  const workspace = await mkdtemp(join(tmpdir(), 'cascade-eval-strict-'));
+  const harness = createEvalHarness({ workspace, config: { channel: 'dsh' } });
+  await assert.rejects(
+    () => harness.run({ caseIds: ['arch-01'], groups: ['A'], ablation: false }),
+    (error) => error.code === 'CHANNEL_UNAVAILABLE' && /llm/.test(error.reason),
+  );
+  assert.deepEqual(await harness.listRuns(), [], '预检失败不能留下 run 目录或评分结果');
+});
+
+test('eval: auto+allowSimFallback 的回落通道写入结果与报告', async () => {
+  const KEYS = ['DSH_CASCADE_RELAY_BASE_URL', 'DSH_CASCADE_RELAY_API_KEY', 'DSH_CASCADE_ANTHROPIC_BASE_URL', 'DSH_CASCADE_ANTHROPIC_API_KEY'];
+  const saved = new Map(KEYS.map((key) => [key, process.env[key]]));
+  for (const key of KEYS) delete process.env[key];
+  try {
+    const workspace = await mkdtemp(join(tmpdir(), 'cascade-eval-fallback-'));
+    const harness = createEvalHarness({ workspace, config: { channel: 'auto', allowSimFallback: true } });
+    const result = await harness.run({ caseIds: ['arch-01'], groups: ['A'], ablation: false });
+    assert.equal(result.config.channel, 'sim');
+    assert.equal(result.config.channelRequested, 'auto');
+    assert.equal(result.config.channelFallback, true);
+    assert.match(result.config.channelReason, /allowSimFallback/);
+    assert.equal(result.groups[0].channelFallback, true);
+    assert.equal(result.cases[0].channelFallback, true);
+    assert.match(result.report, /通道来源：配置 auto/);
+    assert.match(result.report, /fallback=true/);
+  } finally {
+    for (const key of KEYS) { if (saved.get(key) === undefined) delete process.env[key]; else process.env[key] = saved.get(key); }
   }
 });
 

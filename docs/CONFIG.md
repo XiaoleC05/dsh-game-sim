@@ -6,9 +6,10 @@
 
 | 键 | 类型 | 默认值 | 作用 |
 |---|---|---|---|
-| `workspace` | string | `''` | 落盘工作区。留空用会话工作区；写死路径则所有推演都落在这一个目录 |
-| `storageRoot` | string | `''` | 轨迹根目录，相对工作区。留空为 `.cascade` |
-| `channel` | string | `'auto'` | `auto` / `dsh` / `relay` / `anthropic` / `sim`。显式指定优先，缺条件时回落 `sim` |
+| `workspace` | string | `''` | 落盘工作区。显式配置优先；留空时会话命令/工具/评测用 DSH `workingDirectory.get(session)`，再回退 `session.header.cwd`；无会话的面板入口用 `workingDirectory.defaultDirectory`，最后回退进程 cwd |
+| `storageRoot` | string | `''` | 轨迹根目录。相对路径相对解析后的工作区，绝对路径原样使用；留空为 `.cascade` |
+| `channel` | string | `'auto'` | `auto` / `dsh` / `relay` / `anthropic` / `sim`。显式真实通道缺条件直接失败；`auto` 默认严格，只有 `sim` 或 `allowSimFallback` 才用模拟 |
+| `allowSimFallback` | boolean | `false` | 仅当 `channel` 为 `auto` 且没有可用真实通道时，是否允许回落 `sim`；回落会记录 `fallback: true` 与原因 |
 | `defaultProvider` | string | `''` | 队列里只写裸模型名时用它补路由，例如 `codex`。留空则要求写 `provider/model` |
 | `relayBaseUrl` | string | `''` | OpenAI 兼容中转站基地址，例如 `https://api.example.com/v1` |
 | `relayApiKey` | string | `''` | 中转站统一 Key。只从配置或环境变量读，不进轨迹、不进报告 |
@@ -22,6 +23,8 @@
 | `standaloneGraceMs` | number | `1500` | 等宿主注入的宽限期，超时才起独立端口 |
 | `requireAuth` | boolean | `false` | `true` 时必须带有效令牌，拒绝 `x-cascade-user` 自报身份 |
 | `verifyToken` | function | 无 | 直接给令牌校验函数 `(token) => { userId, name } \| null`。只能由 JS 配置提供，YAML 写不了 |
+
+显式 `workspace` 覆盖会话工作区，命令、工具与面板统一使用该目录。省略或留空时：会话命令/工具/评测依次取 DSH `workingDirectory.get(session)`、`session.header.cwd` 和旧版 agent 字段；面板没有会话，使用 `workingDirectory.defaultDirectory`，没有该服务时退回进程 cwd。
 
 宿主若提供 `auth` 或 `session` 服务（`verifyToken` / `verify` / `resolveToken`，或服务本身是函数），插件会自动注册为校验器。注册成功后自报身份头即失效。
 
@@ -43,14 +46,22 @@ export DSH_CASCADE_RELAY_API_KEY=sk-...
 
 ## 通道选择顺序
 
-`channel` 显式指定时只用该通道，条件不满足则回落 `sim` 并给出原因。`auto` 时按下列顺序取第一个可用的：
+`channel` 显式指定真实通道（`relay` / `anthropic` / `dsh`）时只用该通道；缺条件会 fail-closed：`pickPort` 返回 `mode: 'unavailable'`、`port: null`、`code: 'CHANNEL_UNAVAILABLE'` 和原因，宿主/eval 报错，不创建任务或评分结果，也不会回落 `sim`。未知 `channel` 返回 `code: 'CHANNEL_INVALID'`。
+
+`auto` 时按下列顺序取第一个可用的真实通道：
 
 1. `relay`：配了 `relayBaseUrl` + `relayApiKey`
 2. `anthropic`：配了 `anthropicApiKey`
 3. `dsh`：宿主有 `ctx.llm.stream`
-4. `sim`：以上都没有
+4. 以上都没有时默认报 `CHANNEL_UNAVAILABLE`；只有显式配置 `allowSimFallback: true` 才回落 `sim`，并在结果中写入 `fallback: true` 与原因
 
-`sim` 是离线确定性模拟，输出由用例标注驱动，不连任何远端。它只证明状态机与指标口径能跑通，不代表任何真实模型水平。
+`channel: 'sim'` 始终可用，但只能显式选择。`sim` 是离线确定性模拟，输出由用例标注驱动，不连任何远端；它只证明状态机与指标口径能跑通，不代表任何真实模型水平。
+
+每次运行前都会重新解析通道与 provider 名单，宿主 `llm` 服务迟到时可以恢复；通道、配置来源、是否回落与原因会写入快照、`round.start` 事件、节点回放、报告、命令/工具结果与 eval 记录。`judge-fix` 补写调用还会记录请求/实际模型、尝试、`viaFallback` 与失败信息。
+
+CLI 的 `auto` 同样是严格模式；离线运行请显式加 `--channel sim`，或显式加 `--allow-sim-fallback` 允许 `auto` 回落。
+
+独立 CLI 离线示例：`node bin/cascade.js run --question "..." --channel sim`。
 
 ## 模型标识
 
@@ -77,7 +88,7 @@ export DSH_CASCADE_RELAY_API_KEY=sk-...
 
 ```
 cascade run   --question "问题" [--scenario architecture] [--skill arch-review] [--models a,b,c,d]
-              [--channel auto|dsh|relay|anthropic|sim] [--token-limit 60000] [--workspace DIR]
+              [--channel auto|dsh|relay|anthropic|sim] [--allow-sim-fallback] [--token-limit 60000] [--workspace DIR]
 cascade list  [--workspace DIR]
 cascade show  --task <taskId> [--round <roundId>] [--workspace DIR]
 cascade eval  [--cases arch-01,debt-02] [--groups A,B,C] [--no-ablation] [--channel ...] [--workspace DIR]

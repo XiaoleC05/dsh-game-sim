@@ -267,14 +267,17 @@ test('compose: 报告包含议题、方案、异议表、早停原因、指标�
   const round = roundOf(nodes, {
     final: { body: '异议处理：\n- 采纳：缺少容量压测 —— 理由：已补压测方案。', source: 'M4 定稿', judgeNodeId: 'M4' },
   });
-  const report = buildReport(round, task, { scenarioName: '软件架构选型', skillName: '软件架构评审', channel: '离线模拟' });
+  const report = buildReport(round, task, { scenarioName: '软件架构选型', skillName: '软件架构评审', channel: '离线模拟', channelRequested: 'auto', channelFallback: true, channelReason: '测试回落' });
   assert.ok(report.startsWith('# 决策报告'));
   assert.ok(report.includes('## 1 议题与约束'));
   assert.ok(report.includes('## 4 异议处理（溯源）'));
   assert.ok(report.includes('采纳'));
   assert.ok(report.includes('## 7 指标'));
   assert.ok(report.includes('## 9 复现说明'));
-  assert.ok(report.includes('离线模拟'));
+  assert.ok(report.includes('通道 离线模拟（回落）'));
+  assert.match(report, /通道来源：配置 auto/);
+  assert.match(report, /fallback=true/);
+  assert.match(report, /原因：测试回落/);
   assert.ok(report.includes('审查通过率'));
 });
 

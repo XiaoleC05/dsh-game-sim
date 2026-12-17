@@ -154,6 +154,29 @@ test('dsh 通道：缺少 provider 路由时拒绝发请求，而不是发一个
   assert.equal(called, 1);
 });
 
+test('dsh 通道：provider 名单未就绪时向服务求证，仍未知才按首个斜杠拆分', async () => {
+  const calls = [];
+  let routes = [];
+  const service = {
+    listProviders: () => routes,
+    async *stream(request) {
+      calls.push({ provider: request.provider, model: request.model });
+      yield { delta: 'ok' };
+      yield { type: 'finish' };
+    },
+  };
+  const port = createDshPort({ ctx: { get: () => service }, providers: () => [] });
+  routes = [{ id: 'codex' }];
+  for await (const _chunk of port.stream({ model: 'codex/gpt-6.1-sol', messages: [] })) void _chunk;
+  assert.deepEqual(calls.at(-1), { provider: 'codex', model: 'gpt-6.1-sol' });
+
+  routes = [];
+  for await (const _chunk of port.stream({ model: 'late-route/model-x', messages: [] })) void _chunk;
+  assert.deepEqual(calls.at(-1), { provider: 'late-route', model: 'model-x' }, '名单取不到时不能把整串模型名交给默认 provider');
+  const bare = createDshPort({ ctx: { get: () => service }, providers: () => [] });
+  await assert.rejects(async () => { for await (const _chunk of bare.stream({ model: 'gpt-6.1-sol' })) void _chunk; }, /缺少 provider 路由/);
+});
+
 test('dsh 通道：没有 llm 服务时 available=false', () => {
   const port = createDshPort({ ctx: { get: () => null } });
   assert.equal(port.available, false);

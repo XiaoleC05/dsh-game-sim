@@ -19,7 +19,7 @@
 | `GET /panel/<file>`、`GET /assets/<file>` | 面板静态资源 | 按扩展名给 MIME；越界路径 404 |
 | `GET /favicon.ico` | 图标占位 | 204 |
 | `GET /panel-url` | 面板地址 | `{ ok, url, sameOrigin }` |
-| `GET /api/bootstrap` | 场景、技能、模型池、搭配预设、指标口径、通道与版本 | `{ ok, version, channel, channelLabel, channelReason, spaces, scenarios, skills, pool, poolSource, presets, defaultPreset, roles, metricNotes }` |
+| `GET /api/bootstrap` | 场景、技能、模型池、搭配预设、指标口径、通道与版本 | `{ ok, version, channel, channelLabel, channelReason, channelFallback, channelRequested, spaces, scenarios, skills, pool, poolSource, presets, defaultPreset, roles, metricNotes }` |
 
 `/panel-url` 与 `/api/bootstrap` 不需要会话。其余接口都要先解析会话。
 
@@ -48,7 +48,7 @@
 | `POST /api/tasks/:id/rounds/:roundId/retry` | 只重跑失败节点及其后续 | 所有者 | `{ ok, round }`；无失败节点 400 |
 | `GET /api/tasks/:id/rounds/:roundId/diff?from=&to=` | 差异对比 | 读 | 不带参数返回三类差异；带参数返回任意两节点交叉差异 |
 | `GET /api/tasks/:id/rounds/:roundId/report` | Markdown 决策报告 | 读 | `{ ok, markdown, filename }` |
-| `GET /api/tasks/:id/rounds/:roundId/replay` | 每节点完整提示与原始响应 | 读 | `{ ok, roundId, channel, replay: [...] }` |
+| `GET /api/tasks/:id/rounds/:roundId/replay` | 每节点完整提示与原始响应 | 读 | `{ ok, roundId, channel, channelRequested, channelFallback, channelReason, replay: [...] }` |
 | `POST /api/tasks/:id/rounds/:roundId/ask` | 轨迹追问 | 读 | `{ ok, answer, citations }`；只引用落盘记录，不请求模型 |
 | `POST /api/tasks/:id/fork` | 从节点分叉 | 所有者 | 201 `{ ok, round }`，`round.forkReuse` 说明复用了哪些节点 |
 

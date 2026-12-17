@@ -1,6 +1,6 @@
 {
   "meta": {
-    "title": "Cascade review",
-    "description": "Run a multi-model cascade from one sentence: one model proposes, several review in series, the last one decides. Early stop on all-pass, every objection traced and replayable. Works offline without an API key."
+    "title": "Multi-model collaboration",
+    "description": "Compare models on one prompt, assign tasks by explicit rules, or relay reviews through Harness subagents. Cascade setup, evaluation and history stay available on the same stored data."
   }
 }

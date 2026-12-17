@@ -99,8 +99,8 @@ async function readJsonLines(path) {
  */
 export function createStore(options = {}) {
   const workspace = resolve(options.workspace ?? process.cwd());
-  // 默认落工作区内的 .cascade；独立运行时允许显式给绝对路径。
-  const root = resolve(options.root ?? join(workspace, '.cascade'));
+  // 默认落工作区内的 .cascade；显式 root 相对工作区解析，绝对路径按原样。
+  const root = options.root === undefined ? resolve(join(workspace, '.cascade')) : resolve(workspace, options.root);
   const clock = typeof options.clock === 'function' ? options.clock : () => new Date();
   const locks = new Map();
   const seqCache = new Map();

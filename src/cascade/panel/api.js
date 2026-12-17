@@ -50,7 +50,7 @@ async function readJsonBody(req) {
  * @param {object} options
  * @param {object} options.store
  * @param {object} options.engine
- * @param {string} [options.channel] 当前通道标识，展示用
+ * @param {string|Function} [options.channel] 当前通道标识，展示用；可传函数惰性读取
  * @param {object} [options.verifier] 母平台令牌校验器
  * @param {string} [options.basePath]
  */
@@ -62,6 +62,17 @@ export function createCascadeHandler(options = {}) {
   const verifier = options.verifier ?? null;
   const requireAuth = Boolean(options.requireAuth);
   const channel = options.channel ?? 'sim';
+  const readOption = (value, fallback) => (typeof value === 'function' ? value() : (value ?? fallback));
+  const channelNow = () => readOption(options.channel, typeof channel === 'string' ? channel : 'sim');
+  const channelMetaNow = () => ({
+    channel: channelNow(),
+    channelFallback: Boolean(readOption(options.channelFallback, false)),
+    channelReason: readOption(options.channelReason, null),
+    channelRequested: readOption(options.channelRequested, channelNow()),
+  });
+  async function prepareRunContext() {
+    if (typeof options.beforeRun === 'function') await options.beforeRun();
+  }
   const panelDir = options.panelDir ?? PANEL_DIR;
   const pollMs = Number(options.pollMs) > 0 ? Number(options.pollMs) : 150;
   // 活跃轨迹走进程内推送；没在跑的轨迹才退回按 seq 轮询补发。
@@ -83,7 +94,7 @@ export function createCascadeHandler(options = {}) {
     harnessInstance = createEvalHarness({
       workspace: store.workspace,
       ...extra,
-      config: { channel, ...(extra.config ?? {}) },
+      config: { channel: channelNow(), ...(extra.config ?? {}) },
     });
     return harnessInstance;
   }
@@ -114,12 +125,15 @@ export function createCascadeHandler(options = {}) {
   async function bootstrap() {
     // 池与通道状态是异步发现出来的，允许传函数惰性取，免得首屏读到一个空池。
     const read = (value, fallback) => (typeof value === 'function' ? value() : (value ?? fallback));
+    const currentChannel = channelNow();
     return {
       ok: true,
       version: options.version ?? null,
-      channel,
-      channelLabel: read(options.channelLabel, channel),
+      channel: currentChannel,
+      channelLabel: read(options.channelLabel, currentChannel),
       channelReason: read(options.channelReason, null),
+      channelFallback: Boolean(read(options.channelFallback, false)),
+      channelRequested: read(options.channelRequested, currentChannel),
       spaces: Object.values(SPACE),
       scenarios: Object.values(SCENARIOS).map((scenario) => ({
         id: scenario.id,
@@ -270,6 +284,8 @@ export function createCascadeHandler(options = {}) {
     if (!canWrite(session, task)) return { ok: false, status: 403, message: '只有任务所有者可以启动流水线' };
     if (engine.isRunning(taskId) || runs.isRunning(taskId)) return { ok: false, status: 409, message: ERRORS.TASK_RUNNING };
     if (task.queue.length < 3) return { ok: false, status: 400, message: ERRORS.QUEUE_TOO_SHORT };
+    try { await prepareRunContext(); }
+    catch (error) { return { ok: false, status: 400, message: error.message, code: error.code ?? 'CHANNEL_UNAVAILABLE' }; }
     // 轨迹号先编好再启动：面板拿到就能立刻订阅，不用等整局跑完快照落盘。
     const roundId = newRoundId(taskId, 'r1');
     const handle = runs.begin(taskId, roundId);
@@ -300,6 +316,7 @@ export function createCascadeHandler(options = {}) {
     assertRead(session, task);
     if (!canWrite(session, task)) return { ok: false, status: 403, message: '只有任务所有者可以重试' };
     try {
+      await prepareRunContext();
       const result = await engine.retry(task, roundId);
       return { ok: true, status: 200, round: roundSummary(result) };
     } catch (error) {
@@ -313,6 +330,7 @@ export function createCascadeHandler(options = {}) {
     if (!canWrite(session, task)) return { ok: false, status: 403, message: '只有任务所有者可以分叉' };
     if (!body?.roundId) return { ok: false, status: 400, message: '缺少来源轨迹 roundId' };
     try {
+      await prepareRunContext();
       const result = await engine.fork(task, {
         roundId: body.roundId,
         fromNode: body.fromNode ?? null,
@@ -343,10 +361,14 @@ export function createCascadeHandler(options = {}) {
     assertRead(session, task);
     const snapshot = await store.readSnapshot(taskId, roundId);
     if (!snapshot) return { ok: false, status: 404, message: ERRORS.UNKNOWN_ROUND };
+    const channelMeta = channelMetaNow();
     const text = buildReport(snapshot, task, {
       scenarioName: SCENARIOS[task.scenarioId]?.name,
       skillName: SKILLS[task.skillId]?.name,
-      channel,
+      channel: snapshot.channel ?? channelMeta.channel,
+      channelRequested: snapshot.channelRequested ?? channelMeta.channelRequested,
+      channelFallback: snapshot.channelFallback ?? channelMeta.channelFallback,
+      channelReason: snapshot.channelReason ?? channelMeta.channelReason,
       generatedAt: new Date().toISOString(),
       replayPath: roundId + '/replay.jsonl',
     });
@@ -359,15 +381,17 @@ export function createCascadeHandler(options = {}) {
     const task = await readTaskOrThrow(taskId);
     assertRead(session, task);
     const rows = await store.readReplay(taskId, roundId);
-    if (rows.length === 0) {
-      const snapshot = await store.readSnapshot(taskId, roundId);
-      if (!snapshot) return { ok: false, status: 404, message: ERRORS.UNKNOWN_ROUND };
-    }
+    const snapshot = await store.readSnapshot(taskId, roundId);
+    if (rows.length === 0 && !snapshot) return { ok: false, status: 404, message: ERRORS.UNKNOWN_ROUND };
+    const channelMeta = channelMetaNow();
     return {
       ok: true,
       status: 200,
       roundId,
-      channel,
+      channel: snapshot?.channel ?? channelMeta.channel,
+      channelRequested: snapshot?.channelRequested ?? channelMeta.channelRequested,
+      channelFallback: snapshot?.channelFallback ?? channelMeta.channelFallback,
+      channelReason: snapshot?.channelReason ?? channelMeta.channelReason,
       replay: rows.map((row) => ({
         nodeId: row.nodeId,
         role: row.role ?? null,
@@ -703,6 +727,8 @@ export function createCascadeHandler(options = {}) {
         return undefined;
       }
       const body = await readJsonBody(req);
+      try { await prepareRunContext(); }
+      catch (error) { sendJson(res, 400, { ok: false, message: error.message, code: error.code ?? 'CHANNEL_UNAVAILABLE' }); return undefined; }
       const harness = harnessOf();
       evalRunning = true;
       evalProgress = { completed: 0, total: 0, current: null, startedAt: Date.now(), runId: null };

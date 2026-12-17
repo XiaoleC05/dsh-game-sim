@@ -1,12 +1,16 @@
 /**
- * 三条模型通道，同一接口：{ id, label, model, stream({ model, messages, signal }) }。
+ * 模型通道，同一接口：{ id, label, model, stream({ model, messages, signal }) }。
  * dsh    → 宿主 ctx.llm.stream，多模型靠 model 字段切换
  * relay  → OpenAI 兼容中转站，统一 Key + 基地址
+ * anthropic → Anthropic 原生 Messages API
  * sim    → 离线确定性模拟，验收与演示用；不连任何远端
- * 选择顺序：显式配置 > 中转站（有 Key）> 宿主 > sim。
+ * 选择顺序：显式配置 > 中转站（有 Key）> Anthropic > 宿主 > sim。
+ * 显式真实通道缺条件会返回 unavailable；auto 仅在 allowSimFallback=true 时才回落 sim。
  */
 import { MARK, roleOfPrompt, sliceBetween } from '../shared/markers.js';
 import { splitModelRef, modelName } from '../shared/model-ref.js';
+
+export const CHANNEL_MODES = Object.freeze(['auto', 'dsh', 'relay', 'anthropic', 'sim']);
 
 const TEXT_TYPES = new Set(['text-delta', 'text', 'delta', 'content_block_delta', 'content-block-delta']);
 
@@ -51,20 +55,43 @@ function readService(ctx, name) {
 /**
  * 宿主模型通道。模型池里的 `provider/model` 在这里拆开：
  * DSH 的 llm.stream 必须同时拿到 provider 路由与 model id，只传 model 会被拒。
- * providers 传已知路由名单；传 null 表示不校验，斜杠前缀一律当路由。
+ * providers 可为已知名单、惰性函数或 null；名单未就绪时会在发请求前向 llm.listProviders() 求证，
+ * 仍取不到名单才按首个斜杠拆开（此时无法拒绝未知前缀）。
  */
 export function createDshPort(options = {}) {
   const service = readService(options.ctx, 'llm');
   const available = Boolean(service && typeof service.stream === 'function');
   const providers = options.providers ?? null;
   const defaultProvider = String(options.defaultProvider ?? '');
+  function providerList() {
+    let raw = providers;
+    if (typeof raw === 'function') { try { raw = raw(); } catch { raw = null; } }
+    const known = raw == null ? [] : [...raw].map((name) => String(name ?? '').trim()).filter(Boolean);
+    if (known.length > 0) return known;
+    try {
+      const routes = typeof service?.listProviders === 'function' ? service.listProviders() ?? [] : [];
+      return (Array.isArray(routes) ? routes : []).map((route) => String(route?.id ?? route?.provider ?? route?.name ?? '').trim()).filter(Boolean);
+    } catch {
+      return [];
+    }
+  }
   return {
     id: 'dsh',
     label: '宿主模型',
     available,
     async *stream(request = {}) {
       if (!available) throw new Error('llm service unavailable');
-      const ref = splitModelRef(request.model, { providers, defaultProvider });
+      const rawRef = String(request.model ?? '').trim();
+      const names = providerList();
+      let ref;
+      if (names.length > 0) {
+        ref = splitModelRef(rawRef, { providers: names, defaultProvider });
+      } else {
+        const slash = rawRef.indexOf('/');
+        ref = slash > 0 && slash < rawRef.length - 1
+          ? { provider: rawRef.slice(0, slash), model: rawRef.slice(slash + 1), routed: true }
+          : splitModelRef(rawRef, { defaultProvider });
+      }
       if (!ref.provider) {
         throw new Error('模型标识缺少 provider 路由：' + String(request.model ?? '') + '，写成 provider/model 或配置默认 provider');
       }
@@ -401,12 +428,31 @@ export function createSimPort(options = {}) {
 }
 
 /**
- * 选通道。config.channel 显式指定优先，其次中转站，再次 Anthropic 原生，再次宿主，最后模拟。
- * @returns {{ port: object, mode: string, reason: string }}
+ * 通道不可用时返回的带 code/reason 错误，调用方据此 fail-closed。
+ * @param {{ code?: string|null, reason?: string|null, requested?: string|null }} picked
+ */
+export function channelError(picked) {
+  const code = picked?.code || 'CHANNEL_UNAVAILABLE';
+  const reason = picked?.reason || '通道不可用';
+  const error = new Error('通道不可用 [' + code + ']：' + reason);
+  error.code = code;
+  error.channel = picked?.requested ?? picked?.channel ?? picked?.mode ?? null;
+  error.reason = reason;
+  return error;
+}
+
+/**
+ * 选通道。显式真实通道缺条件 fail-closed；auto 仅在 allowSimFallback=true 时才回落 sim，
+ * 回落也带上 fallback/requested/reason，不再静默。
+ * @returns {{ port: object|null, mode: string, channel: string, requested: string, fallback: boolean, code: string|null, reason: string }}
  */
 export function pickPort(options = {}) {
   const config = options.config ?? {};
-  const wanted = String(config.channel ?? 'auto');
+  const wanted = String(config.channel ?? 'auto').trim() || 'auto';
+  const allowSimFallback = config.allowSimFallback === true;
+  if (!CHANNEL_MODES.includes(wanted)) {
+    return { port: null, mode: 'unavailable', channel: 'unavailable', requested: wanted, fallback: false, code: 'CHANNEL_INVALID', reason: '未知的 channel：' + wanted + '；可选 ' + CHANNEL_MODES.join('/') };
+  }
   // 文档承诺的环境变量必须真的生效：调用方不传 env 时回落到进程环境。
   const env = options.env ?? (typeof globalThis.process !== 'undefined' ? globalThis.process.env ?? {} : {});
   const relay = createRelayPort({
@@ -425,25 +471,28 @@ export function pickPort(options = {}) {
     defaultProvider: config.defaultProvider ?? '',
   });
   const sim = createSimPort({ annotations: options.annotations, seed: config.seed, nodeCount: options.nodeCount, skillOn: options.skillOn });
+  const pick = (port, mode, reason, extra = {}) => ({ port, mode, channel: mode, requested: wanted, fallback: false, code: null, reason, ...extra });
+  const unavailable = (reason) => ({ port: null, mode: 'unavailable', channel: 'unavailable', requested: wanted, fallback: false, code: 'CHANNEL_UNAVAILABLE', reason });
 
-  if (wanted === 'sim') return { port: sim, mode: 'sim', reason: '显式配置为离线模拟' };
+  if (wanted === 'sim') return pick(sim, 'sim', '显式配置为离线模拟');
   if (wanted === 'relay') {
     return relay.available
-      ? { port: relay, mode: 'relay', reason: '配置指定中转站' }
-      : { port: sim, mode: 'sim', reason: '中转站缺 baseUrl/apiKey，回落离线模拟' };
+      ? pick(relay, 'relay', '配置指定中转站')
+      : unavailable('中转站缺 baseUrl/apiKey；显式真实通道不回落离线模拟');
   }
   if (wanted === 'anthropic') {
     return anthropic.available
-      ? { port: anthropic, mode: 'anthropic', reason: '配置指定 Anthropic 原生协议' }
-      : { port: sim, mode: 'sim', reason: 'Anthropic 缺 apiKey，回落离线模拟' };
+      ? pick(anthropic, 'anthropic', '配置指定 Anthropic 原生协议')
+      : unavailable('Anthropic 缺 apiKey；显式真实通道不回落离线模拟');
   }
   if (wanted === 'dsh') {
     return dsh.available
-      ? { port: dsh, mode: 'dsh', reason: '配置指定宿主模型' }
-      : { port: sim, mode: 'sim', reason: '宿主没有 llm 服务，回落离线模拟' };
+      ? pick(dsh, 'dsh', '配置指定宿主模型')
+      : unavailable('宿主没有 llm 服务；显式真实通道不回落离线模拟');
   }
-  if (relay.available) return { port: relay, mode: 'relay', reason: '检测到中转站配置' };
-  if (anthropic.available) return { port: anthropic, mode: 'anthropic', reason: '检测到 Anthropic 原生 Key' };
-  if (dsh.available) return { port: dsh, mode: 'dsh', reason: '使用宿主模型服务' };
-  return { port: sim, mode: 'sim', reason: '没有可用远端通道，回落离线模拟' };
+  if (relay.available) return pick(relay, 'relay', '检测到中转站配置');
+  if (anthropic.available) return pick(anthropic, 'anthropic', '检测到 Anthropic 原生 Key');
+  if (dsh.available) return pick(dsh, 'dsh', '使用宿主模型服务');
+  if (allowSimFallback) return pick(sim, 'sim', '没有可用真实通道，allowSimFallback=true，回落离线模拟', { fallback: true });
+  return unavailable('没有可用真实通道（relay/anthropic/dsh）；如需离线模拟请显式设置 channel:"sim" 或 allowSimFallback:true');
 }

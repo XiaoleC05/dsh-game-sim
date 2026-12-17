@@ -7,7 +7,7 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import { createStore } from '../store.js';
 import { createEngine } from '../engine.js';
-import { createGateway, pickPort } from '../gateway/index.js';
+import { createGateway, pickPort, channelError } from '../gateway/index.js';
 import { buildTask } from '../task.js';
 import { getScenario } from '../scenarios.js';
 import { LIMITS } from '../shared/constants.js';
@@ -72,6 +72,7 @@ export function createEvalHarness(options = {}) {
       // 不开技能的组：模拟"模型没有约束时会附和"，用来对照技能的作用。
       skillOn: Boolean(group.skillEnabled),
     });
+    if (!picked.port) throw channelError(picked);
     return picked;
   }
 
@@ -114,7 +115,7 @@ export function createEvalHarness(options = {}) {
     };
   }
 
-  async function runCascade(caseDef, group, gateway) {
+  async function runCascade(caseDef, group, gateway, picked) {
     const scenario = getScenario(caseDef.scenarioId);
     const built = buildTask({
       id: 'eval-' + caseDef.id + '-' + group.id + '-' + randomUUID().slice(0, 6),
@@ -132,7 +133,10 @@ export function createEvalHarness(options = {}) {
     });
     if (!built.ok) throw new Error(built.message);
     const task = await store.createTask(built.task);
-    const engine = createEngine({ store, gateway });
+    const engine = createEngine({
+      store, gateway,
+      ...(picked ? { channel: { channel: picked.mode, requested: picked.requested, fallback: picked.fallback, reason: picked.reason, code: picked.code } } : {}),
+    });
     const { latest } = await engine.run(task);
     const reviewBodies = latest.nodes
       .filter((run) => run.role !== 'proposer')
@@ -151,15 +155,15 @@ export function createEvalHarness(options = {}) {
     };
   }
 
-  async function runGroup(group, cases, runId, report) {
-    const picked = portFor(group);
+  async function runGroup(group, cases, runId, report, pickedInput) {
+    const picked = pickedInput ?? portFor(group);
     const gateway = createGateway({ port: picked.port, nodeTimeoutMs: limits.nodeTimeoutMs });
     const rows = [];
     for (const caseDef of cases) {
-      report({ group: group.id, caseId: caseDef.id, channel: picked.mode });
+      report({ group: group.id, caseId: caseDef.id, channel: picked.mode, channelFallback: Boolean(picked.fallback), channelReason: picked.reason });
       const outcome = group.mode === 'single'
         ? await runSingle(caseDef, group, gateway)
-        : await runCascade(caseDef, group, gateway);
+        : await runCascade(caseDef, group, gateway, picked);
       const score = scoreCase(caseDef, { finalBody: outcome.finalBody, reviewBodies: outcome.reviewBodies });
       rows.push({
         runId,
@@ -167,6 +171,9 @@ export function createEvalHarness(options = {}) {
         caseId: caseDef.id,
         scenarioId: caseDef.scenarioId,
         channel: picked.mode,
+        channelRequested: picked.requested ?? null,
+        channelFallback: Boolean(picked.fallback),
+        channelReason: picked.reason ?? null,
         ok: outcome.ok,
         taskId: outcome.task?.id ?? null,
         roundId: outcome.roundId,
@@ -176,7 +183,7 @@ export function createEvalHarness(options = {}) {
         score,
       });
     }
-    return { id: group.id, name: group.name, channel: picked.mode, rows, summary: aggregateGroup(rows) };
+    return { id: group.id, name: group.name, channel: picked.mode, channelRequested: picked.requested ?? null, channelFallback: Boolean(picked.fallback), channelReason: picked.reason ?? null, rows, summary: aggregateGroup(rows) };
   }
 
   return {
@@ -197,10 +204,13 @@ export function createEvalHarness(options = {}) {
       const wanted = EVAL_GROUPS.filter((item) => groupIds.includes(item.id));
       const runId = 'eval-' + stamp();
       const startedAt = new Date().toISOString();
-      await mkdir(join(root, 'runs', runId), { recursive: true });
-
       // 进度上报：面板要能显示「第几个 / 共几个」，而不是只看到一个转圈。
       const withAblation = input.ablation !== false && wanted.some((group) => group.id === 'C');
+      // 严格模式预检：任何组通道不可用都在创建 run 目录与评分前失败。
+      const picks = new Map();
+      for (const group of wanted) picks.set(group.id, portFor(group));
+      if (withAblation) picks.set(ABLATION_VARIANT.id, portFor(ABLATION_VARIANT));
+      await mkdir(join(root, 'runs', runId), { recursive: true });
       const total = cases.length * wanted.length + (withAblation ? cases.length : 0);
       const sink = typeof input.onProgress === 'function' ? input.onProgress : onProgress;
       let completed = 0;
@@ -215,13 +225,13 @@ export function createEvalHarness(options = {}) {
 
       const groups = [];
       for (const group of wanted) {
-        groups.push(await runGroup(group, cases, runId, emitProgress));
+        groups.push(await runGroup(group, cases, runId, emitProgress, picks.get(group.id)));
       }
 
       let ablation = null;
       if (withAblation) {
         const baseline = groups.find((group) => group.id === 'C');
-        const variant = await runGroup(ABLATION_VARIANT, cases, runId, emitProgress);
+        const variant = await runGroup(ABLATION_VARIANT, cases, runId, emitProgress, picks.get(ABLATION_VARIANT.id));
         ablation = { baseline, variant };
       }
 
@@ -236,15 +246,19 @@ export function createEvalHarness(options = {}) {
           queue: queue.map((node) => node.modelId),
           queueSource,
           channel: groups[0]?.channel ?? 'unknown',
+          channelRequested: groups[0]?.channelRequested ?? null,
+          channelFallback: Boolean(groups[0]?.channelFallback),
+          channelReason: groups[0]?.channelReason ?? null,
+          allowSimFallback: config.allowSimFallback === true,
           tokenLimit: limits.tokenLimit,
           nodeTimeoutMs: limits.nodeTimeoutMs,
           scenarios: casesByScenario(),
         },
-        groups: groups.map((group) => ({ id: group.id, name: group.name, channel: group.channel, summary: group.summary })),
+        groups: groups.map((group) => ({ id: group.id, name: group.name, channel: group.channel, channelRequested: group.channelRequested, channelFallback: group.channelFallback, channelReason: group.channelReason, summary: group.summary })),
         ablation: ablation
           ? {
-              baseline: { id: ablation.baseline.id, name: '预设技能 + 盲审', summary: ablation.baseline.summary },
-              variant: { id: ablation.variant.id, name: ABLATION_VARIANT.name, summary: ablation.variant.summary },
+              baseline: { id: ablation.baseline.id, name: '预设技能 + 盲审', channel: ablation.baseline.channel, channelReason: ablation.baseline.channelReason, summary: ablation.baseline.summary },
+              variant: { id: ablation.variant.id, name: ABLATION_VARIANT.name, channel: ablation.variant.channel, channelReason: ablation.variant.channelReason, summary: ablation.variant.summary },
             }
           : null,
         cases: groups.flatMap((group) => group.rows),

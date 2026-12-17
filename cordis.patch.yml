@@ -6,8 +6,10 @@
       config:
         # 留空 = 用会话工作区；写死路径则所有推演都落在这一个目录。
         workspace: ''
-        # auto：有 DSH llm 走宿主，有中转站配置走 relay，都没有走离线 sim。
+        # auto：有 DSH llm 走宿主，有中转站配置走 relay，都没有时默认报错（严格模式）；
+        # 显式写 sim 才离线模拟；allowSimFallback: true 仅允许 auto 回落 sim。
         channel: auto
+        allowSimFallback: false
         # 队列里只写裸模型名时用它补路由，例如 codex。留空则要求写 provider/model。
         defaultProvider: ''
         # 中转站（OpenAI 兼容）。留空 = 未配置。

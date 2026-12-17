@@ -26,15 +26,13 @@ function applyModule(mod) {
     inject(name, factory) {
       slotNames.push(name);
       const result = factory();
-      // main 槽用 generator 注册，其它用普通返回值
-      if (result !== null && result !== undefined && typeof result.next === 'function') {
-        for (const item of result) registrations.push(item);
-      } else if (result !== undefined) {
-        registrations.push(result);
-      }
+      // main 槽是 generator；sidebar 回调现在返回清理函数，注册本身由 register 记录。
+      if (result !== null && result !== undefined && typeof result.next === 'function') for (const _ of result) {}
     },
     register(options, component) {
-      return { options, component };
+      const value = { options, component };
+      registrations.push(value);
+      return () => {};
     },
   };
   const plugin = mod.factory((name) => {
@@ -56,7 +54,7 @@ test('apply 只为一个页签注册一对 sidebar.panellist 与 main', async ()
   const mod = await loadModule();
   const { plugin, slotNames, registrations } = applyModule(mod);
   assert.deepEqual(slotNames, ['sidebar.panellist', 'main']);
-  assert.equal(plugin.inject[0], 'slots');
+  assert.deepEqual(plugin.inject, ['slots'], '根插件只能硬依赖 slots，协作依赖走可选子作用域');
   const list = registrations.find((item) => item.options.name === 'sidebar.panellist');
   const main = registrations.find((item) => item.options.name === 'main');
   assert.ok(list, '缺少 sidebar.panellist 注册');
@@ -75,7 +73,7 @@ test('图标渲染成 svg，且 label 是可调用函数返回中文名', async 
   assert.equal(icon.type, 'svg');
   assert.ok(icon.props.width > 0 && icon.props.height > 0);
   assert.equal(typeof list.options.label, 'function');
-  assert.match(list.options.label(), /协同推演/);
+  assert.equal(list.options.label(), '多模型协作');
 });
 
 test('slots 缺失时不抛错（宿主没装 slots 服务也不能崩）', async () => {

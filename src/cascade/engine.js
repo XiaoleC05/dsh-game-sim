@@ -111,7 +111,7 @@ export function planForkReuse(source, fromNode, changes, queue) {
 }
 
 /**
- * @param {{ store: object, gateway: object, now?: () => Date, onEvent?: (event: object) => void }} options
+ * @param {{ store: object, gateway: object, now?: () => Date, onEvent?: (event: object) => void, channel?: object|string|(() => object|string) }} options
  */
 export function createEngine(options = {}) {
   const store = options.store;
@@ -121,6 +121,20 @@ export function createEngine(options = {}) {
   const now = typeof options.now === 'function' ? options.now : () => new Date();
   const onEvent = typeof options.onEvent === 'function' ? options.onEvent : null;
   const estimator = typeof options.estimator === 'function' ? options.estimator : estimateTokens;
+  const channelOption = options.channel;
+  function readChannelInfo() {
+    let value = channelOption;
+    try { if (typeof value === 'function') value = value(); } catch { value = null; }
+    if (typeof value === 'string') return { channel: value, requested: value, fallback: false, reason: null, code: null };
+    if (!value || typeof value !== 'object') return { channel: null, requested: null, fallback: false, reason: null, code: null };
+    return {
+      channel: value.channel ?? value.mode ?? null,
+      requested: value.requested ?? null,
+      fallback: Boolean(value.fallback),
+      reason: value.reason ?? null,
+      code: value.code ?? null,
+    };
+  }
   const active = new Map();
   const observers = new Set();
   if (onEvent) observers.add(onEvent);
@@ -166,7 +180,7 @@ export function createEngine(options = {}) {
   }
 
   async function execNode(input) {
-    const { task, roundId, queueNode, order, role, prompt, budget, signal, blind } = input;
+    const { task, roundId, queueNode, order, role, prompt, budget, signal, blind, channel, channelRequested, channelFallback, channelReason } = input;
     const startedAt = now().getTime();
     await emit(task.id, roundId, EVENT.NODE_START, {
       nodeId: queueNode.nodeId,
@@ -215,6 +229,10 @@ export function createEngine(options = {}) {
       tokenSource: result.tokenSource ?? 'estimate',
       latencyMs: result.latencyMs,
       ok: Boolean(result.ok),
+      channel: channel ?? null,
+      channelRequested: channelRequested ?? null,
+      channelFallback: Boolean(channelFallback),
+      channelReason: channelReason ?? null,
       at: now().toISOString(),
     });
 
@@ -236,6 +254,10 @@ export function createEngine(options = {}) {
       order,
       blindNotice: leakNotice,
       viaFallback: Boolean(result.viaFallback),
+      channel: channel ?? null,
+      channelRequested: channelRequested ?? null,
+      channelFallback: Boolean(channelFallback),
+      channelReason: channelReason ?? null,
     };
 
     if (result.ok) {
@@ -294,10 +316,16 @@ export function createEngine(options = {}) {
       parentIndex = Number(parent?.index ?? 0) || 0;
     }
 
+    const channelInfo = readChannelInfo();
     const state = {
       roundId,
       taskId: task.id,
       kind,
+      channel: channelInfo.channel,
+      channelRequested: channelInfo.requested,
+      channelFallback: channelInfo.fallback,
+      channelReason: channelInfo.reason,
+      channelCode: channelInfo.code,
       index: existing?.index ?? (kind === 'rerun' ? parentIndex + 1 : parentIndex || 1),
       parentRoundId: existing?.parentRoundId ?? input.parentRoundId ?? null,
       forkFromNode: existing?.forkFromNode ?? input.forkFromNode ?? null,
@@ -330,6 +358,10 @@ export function createEngine(options = {}) {
       skill: { id: skill.id, name: skill.name, customized: Boolean(skill.customized) },
       blind: Boolean(task.limits?.blind),
       limits: task.limits,
+      channel: state.channel,
+      channelRequested: state.channelRequested,
+      channelFallback: state.channelFallback,
+      channelReason: state.channelReason,
     });
 
     let paused = false;
@@ -374,6 +406,10 @@ export function createEngine(options = {}) {
         budget,
         signal: input.signal,
         blind: Boolean(task.limits?.blind),
+        channel: state.channel,
+        channelRequested: state.channelRequested,
+        channelFallback: state.channelFallback,
+        channelReason: state.channelReason,
         onDelta: input.onDelta,
       });
       state.nodes.push(run);
@@ -438,6 +474,10 @@ export function createEngine(options = {}) {
               budget,
               signal: input.signal,
               blind: Boolean(task.limits?.blind),
+              channel: state.channel,
+              channelRequested: state.channelRequested,
+              channelFallback: state.channelFallback,
+              channelReason: state.channelReason,
               onDelta: input.onDelta,
             });
             state.nodes.push(current);
@@ -513,20 +553,35 @@ export function createEngine(options = {}) {
         signal: input.signal,
       });
       budget.charge(judgeNode.nodeId + ':fix', fix.tokens?.total ?? 0);
+      // 补写也是一次模型调用：无论成功失败都记录实际模型、尝试与通道来源。
+      await store.appendReplay(task.id, roundId, {
+        nodeId: judgeNode.nodeId + ':fix',
+        role: 'judge-fix',
+        prompt: '补写缺失异议回应',
+        requestedModelId: judgeNode.modelId,
+        usedModelId: fix.usedModelId ?? judgeNode.modelId,
+        fallbackModelId: judgeNode.fallbackModelId ?? null,
+        viaFallback: Boolean(fix.viaFallback),
+        attempts: fix.attempts ?? [],
+        raw: fix.raw ?? '',
+        cleaned: fix.cleaned ?? '',
+        ok: Boolean(fix.ok),
+        failure: fix.ok ? null : fix.failure ?? { code: 'UNKNOWN', message: '补写失败' },
+        tokens: fix.tokens ?? { input: 0, output: 0, total: 0 },
+        tokenSource: fix.tokenSource ?? 'estimate',
+        channel: state.channel ?? null,
+        channelRequested: state.channelRequested ?? null,
+        channelFallback: Boolean(state.channelFallback),
+        channelReason: state.channelReason ?? null,
+        at: now().toISOString(),
+      });
       if (fix.ok && fix.cleaned) {
-        await store.appendReplay(task.id, roundId, {
-          nodeId: judgeNode.nodeId + ':fix',
-          role: 'judge-fix',
-          prompt: '补写缺失异议回应',
-          raw: fix.raw ?? '',
-          ok: true,
-          tokens: fix.tokens,
-          at: now().toISOString(),
-        });
         state.evidence = applyFixPass(state.evidence, fix.cleaned);
         state.final = { ...state.final, body: (state.final.body ?? '') + '\n\n【补写】\n' + String(fix.cleaned).trim() };
         state.fixPasses = (state.evidence.fixPasses ?? 0);
         state.budget = { ...budget.snapshot(), truncated, savedTokens: state.budget.savedTokens, reusedTokens };
+      } else {
+        state.fixError = fix.failure ?? { code: 'UNKNOWN', message: '补写失败' };
       }
     }
 
@@ -570,9 +625,16 @@ export function createEngine(options = {}) {
   async function writeReportFor(task, roundId, meta = {}) {
     const snapshot = await store.readSnapshot(task.id, roundId);
     if (!snapshot) throw new Error(ERRORS.UNKNOWN_ROUND + '：' + roundId);
+    const channelMeta = {
+      channel: snapshot.channel ?? meta.channel,
+      channelRequested: snapshot.channelRequested ?? meta.channelRequested,
+      channelFallback: snapshot.channelFallback ?? meta.channelFallback,
+      channelReason: snapshot.channelReason ?? meta.channelReason,
+    };
     const text = buildReport(snapshot, task, {
       generatedAt: now().toISOString(),
       replayPath: roundId + '/replay.jsonl',
+      ...channelMeta,
       ...meta,
     });
     await store.writeReport(task.id, roundId, text);

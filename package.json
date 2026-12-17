@@ -1,13 +1,14 @@
 {
   "name": "@local/dsh-game-sim",
-  "version": "0.10.0",
+  "version": "0.11.0",
   "private": true,
   "type": "module",
-  "description": "多模型协同推演：一个模型提案、几个模型串联审查、链末裁决，全 PASS 早停，异议留痕可回放，离线可跑。",
+  "description": "多模型协作中心：同题对比、按规则分工、接力复核接入 Harness 子代理，协同推演、模型评测与历史保留 Cascade 引擎。",
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/XiaoleC05/dsh-game-sim.git"
+    "url": "git+https://github.com/XiaoleC05/dsh-workbench.git",
+    "directory": "packages/game-sim"
   },
   "keywords": [
     "dsh",
@@ -15,6 +16,7 @@
     "multi-agent",
     "cascade",
     "review",
+    "collaboration",
     "llm-evaluation"
   ],
   "exports": {
@@ -58,7 +60,9 @@
       "immediately": true,
       "inject": [
         "@deepseek-ai/dsh-client-ui-sidebar",
-        "@deepseek-ai/dsh-client-ui-layout"
+        "@deepseek-ai/dsh-client-ui-layout",
+        "@deepseek-ai/dsh-client-connection",
+        "@deepseek-ai/dsh-api-remotes"
       ]
     }
   }

@@ -9,14 +9,14 @@
 三种入口，同一套代码：
 
 ```powershell
-# 1. 独立跑一局
-node bin/cascade.js run --question "单体订单系统要不要拆微服务？" --scenario architecture
+# 1. 独立跑一局（离线示例显式选择 sim；真实模式用 dsh / relay / anthropic）
+node bin/cascade.js run --question "单体订单系统要不要拆微服务？" --scenario architecture --channel sim
 
 # 2. 起面板（默认 http://127.0.0.1:57510/panel/）
-node bin/cascade.js panel
+node bin/cascade.js panel --channel sim
 
-# 3. 跑定量评测
-node bin/cascade.js eval --cases arch-01,debt-02 --groups A,B,C
+# 3. 跑定量评测（离线示例）
+node bin/cascade.js eval --cases arch-01,debt-02 --groups A,B,C --channel sim
 ```
 
 装在 DSH 里时，插件入口会同时注册：
@@ -24,11 +24,15 @@ node bin/cascade.js eval --cases arch-01,debt-02 --groups A,B,C
 | 入口 | 位置 |
 |---|---|
 | 面板 | `/cascade/panel/`，地址由 `/cascade/panel-url` 给出 |
-| 命令 | `/cascade <一句话>`、`/cascade.list`、`/cascade.show <taskId>` |
+| 命令 | `/cascade <一句话>`、`/cascade-list`、`/cascade-show <taskId>` |
 | 工具 | `cascade_run`、`cascade_list`、`cascade_report`、`cascade_ask`、`cascade_eval`、`cascade_cancel` |
-| 侧边栏页签 | 「协同推演」，iframe 内嵌上述面板 |
+| 侧边栏页签 | 「多模型协作」，六个入口；协同推演、模型评测、历史由 iframe 内嵌上述面板并分别定位 `#/setup`、`#/eval`、`#/history` |
 
 `cordis.patch.yml` 里 `cascade: false` 可整体关闭。
+
+iframe 只按 hash 切换初始视图，面板自己的八个视图、任务与历史存储都原样保留，进入后仍可在 iframe 内切到其余视图。同题对比、智能分工与接力复核不走面板，由客户端 React UI 直接调 Harness owner RPC，说明见 [README](../README.md#多模型协作)。
+
+命令、工具与评测按会话工作区落盘（显式 `workspace` 优先；否则取 DSH `workingDirectory.get(session)` / `session.header.cwd`）；没有会话的面板入口使用 `workingDirectory.defaultDirectory`。相对 `storageRoot` 相对工作区解析。
 
 ## 级联规则
 

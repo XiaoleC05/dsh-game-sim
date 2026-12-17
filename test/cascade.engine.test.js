@@ -43,7 +43,7 @@ async function harness(script, options = {}) {
   const port = options.port ?? scriptPort(script);
   const gateway = createGateway({ port, nodeTimeoutMs: options.nodeTimeoutMs ?? 3_000, maxFormatRetry: options.maxFormatRetry ?? 0 });
   const events = [];
-  const engine = createEngine({ store, gateway, onEvent: (event) => events.push(event) });
+  const engine = createEngine({ store, gateway, onEvent: (event) => events.push(event), ...(options.channel === undefined ? {} : { channel: options.channel }) });
   const built = buildTask({
     question: options.question ?? '单体订单系统要不要拆微服务？',
     scenarioId: options.scenarioId ?? 'architecture',
@@ -300,6 +300,67 @@ test('engine: 备选模型接管时节点仍算成功并记录实际模型', asy
   assert.equal(m2.viaFallback, true);
 });
 
+test('engine: judge-fix 记录请求/实际模型、尝试、备选标记与通道来源', async () => {
+  const script = [
+    PLAN,
+    envelope('DISAGREE', '审查：缺少容量压测。', [{ target: '缺少容量压测', suggestion: '补压测' }]),
+    envelope('PASS', '同意，其余风险可控。'),
+    envelope('PASS', '定稿：直接上线。', [], { action: 'final' }),
+    () => { const error = new Error('fix primary down'); error.status = 503; return error; },
+    envelope('PASS', '补写：采纳：缺少容量压测 —— 理由：已补压测方案。'),
+  ];
+  const h = await harness(script, {
+    queue: [{ modelId: 'model-a' }, { modelId: 'model-b' }, { modelId: 'model-c' }, { modelId: 'model-d', fallbackModelId: 'model-backup' }],
+    channel: { channel: 'dsh', requested: 'auto', fallback: false, reason: '使用宿主模型服务' },
+  });
+  const { latest } = await h.engine.run(h.task);
+  assert.equal(latest.channel, 'dsh');
+  assert.equal(latest.channelRequested, 'auto');
+  assert.equal(latest.evidence.fixPasses, 1);
+  const replay = await h.store.readReplay(h.task.id, latest.roundId);
+  const fix = replay.find((row) => row.role === 'judge-fix');
+  assert.ok(fix, '补写必须独立留一条 replay');
+  assert.equal(fix.requestedModelId, 'model-d');
+  assert.equal(fix.usedModelId, 'model-backup');
+  assert.equal(fix.viaFallback, true);
+  assert.equal(fix.ok, true);
+  assert.equal(fix.attempts.length, 2);
+  assert.equal(fix.channel, 'dsh');
+  assert.equal(fix.channelReason, '使用宿主模型服务');
+  const events = await h.store.readEvents(h.task.id, latest.roundId, 0);
+  const start = events.find((event) => event.type === 'round.start');
+  assert.equal(start.payload.channel, 'dsh');
+  assert.equal(start.payload.channelFallback, false);
+  const report = await h.engine.report(h.task, latest.roundId);
+  assert.match(report, /通道 dsh/);
+  assert.match(report, /通道来源：配置 auto/);
+});
+
+test('engine: judge-fix 主备都失败也留下失败记录', async () => {
+  const script = [
+    PLAN,
+    envelope('DISAGREE', '审查：缺少容量压测。', [{ target: '缺少容量压测', suggestion: '补压测' }]),
+    envelope('PASS', '同意，其余风险可控。'),
+    envelope('PASS', '定稿：直接上线。', [], { action: 'final' }),
+    () => { const error = new Error('fix primary down'); error.status = 503; return error; },
+    () => { const error = new Error('fix fallback down'); error.status = 503; return error; },
+  ];
+  const h = await harness(script, {
+    queue: [{ modelId: 'model-a' }, { modelId: 'model-b' }, { modelId: 'model-c' }, { modelId: 'model-d', fallbackModelId: 'model-backup' }],
+  });
+  const { latest } = await h.engine.run(h.task);
+  const replay = await h.store.readReplay(h.task.id, latest.roundId);
+  const fix = replay.find((row) => row.role === 'judge-fix');
+  assert.ok(fix, '失败也不能丢回放记录');
+  assert.equal(fix.ok, false);
+  assert.equal(fix.requestedModelId, 'model-d');
+  assert.equal(fix.usedModelId, 'model-backup');
+  assert.equal(fix.viaFallback, true);
+  assert.equal(fix.attempts.length, 2);
+  assert.ok(fix.failure);
+  assert.ok(latest.fixError, '快照保留补写失败摘要');
+  assert.equal(latest.evidence.fixPasses ?? 0, 0);
+});
 test('engine: 并发起同一任务被拒绝', async () => {
   const h = await harness([PLAN, envelope('PASS', '同意。'), envelope('PASS', '同意。'), envelope('PASS', '跳过')]);
   const running = h.engine.run(h.task);

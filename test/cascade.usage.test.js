@@ -158,16 +158,18 @@ test('anthropic: 流内 error 事件按限流归类；未配 Key 时不可用', 
   assert.equal(createAnthropicPort({ apiKey: '' }).available, false);
 });
 
-test('ports: Anthropic 有 Key 时被选中，显式 channel 与缺 Key 回落都正确', () => {
-  const picked = pickPort({ config: { channel: 'auto', anthropicApiKey: 'k' } });
+test('ports: Anthropic 有 Key 时被选中，显式真实通道缺 Key 拒绝回落', () => {
+  const picked = pickPort({ config: { channel: 'auto', anthropicApiKey: 'k' }, env: {} });
   assert.equal(picked.mode, 'anthropic');
-  const forced = pickPort({ config: { channel: 'anthropic', anthropicApiKey: 'k' } });
+  const forced = pickPort({ config: { channel: 'anthropic', anthropicApiKey: 'k' }, env: {} });
   assert.equal(forced.mode, 'anthropic');
-  const missing = pickPort({ config: { channel: 'anthropic' } });
-  assert.equal(missing.mode, 'sim');
-  assert.match(missing.reason, /回落/);
+  const missing = pickPort({ config: { channel: 'anthropic' }, env: {} });
+  assert.equal(missing.mode, 'unavailable');
+  assert.equal(missing.port, null);
+  assert.equal(missing.code, 'CHANNEL_UNAVAILABLE');
+  assert.match(missing.reason, /不回落/);
   // 中转站优先级高于 Anthropic。
-  const both = pickPort({ config: { channel: 'auto', relayBaseUrl: 'http://r/v1', relayApiKey: 'k', anthropicApiKey: 'k' } });
+  const both = pickPort({ config: { channel: 'auto', relayBaseUrl: 'http://r/v1', relayApiKey: 'k', anthropicApiKey: 'k' }, env: {} });
   assert.equal(both.mode, 'relay');
 });
 

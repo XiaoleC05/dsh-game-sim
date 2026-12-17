@@ -214,14 +214,33 @@ test('ports: 离线模拟按角色吐合法信封', async () => {
   assert.ok(parsedJudge.envelope.body.includes('采纳'));
 });
 
-test('ports: 中转站未配置时 unavailable，pickPort 回落到模拟', () => {
+test('ports: 真实通道缺失默认严格，只有显式 sim 或 auto+allowSimFallback 才用模拟', () => {
   const relay = createRelayPort({ baseUrl: '', apiKey: '' });
   assert.equal(relay.available, false);
-  const picked = pickPort({ config: { channel: 'auto' } });
-  assert.equal(picked.mode, 'sim');
-  assert.ok(picked.reason.includes('回落'));
-  const forced = pickPort({ config: { channel: 'relay', relayBaseUrl: '', relayApiKey: '' } });
-  assert.equal(forced.mode, 'sim');
+  const picked = pickPort({ config: { channel: 'auto' }, env: {} });
+  assert.equal(picked.mode, 'unavailable');
+  assert.equal(picked.port, null);
+  assert.equal(picked.code, 'CHANNEL_UNAVAILABLE');
+  assert.match(picked.reason, /没有可用真实通道/);
+  const forced = pickPort({ config: { channel: 'relay', relayBaseUrl: '', relayApiKey: '' }, env: {} });
+  assert.equal(forced.mode, 'unavailable');
+  assert.equal(forced.port, null);
+  assert.equal(forced.code, 'CHANNEL_UNAVAILABLE');
+  const forcedFallback = pickPort({ config: { channel: 'relay', relayBaseUrl: '', relayApiKey: '', allowSimFallback: true }, env: {} });
+  assert.equal(forcedFallback.mode, 'unavailable', '显式真实通道不接受 allowSimFallback');
+  const explicitSim = pickPort({ config: { channel: 'sim' }, env: {} });
+  assert.equal(explicitSim.mode, 'sim');
+  assert.ok(explicitSim.port);
+  assert.equal(explicitSim.fallback, false);
+  const autoFallback = pickPort({ config: { channel: 'auto', allowSimFallback: true }, env: {} });
+  assert.equal(autoFallback.mode, 'sim');
+  assert.equal(autoFallback.fallback, true);
+  assert.match(autoFallback.reason, /allowSimFallback/);
+  assert.ok(autoFallback.port);
+  const invalid = pickPort({ config: { channel: 'mystery' }, env: {} });
+  assert.equal(invalid.mode, 'unavailable');
+  assert.equal(invalid.code, 'CHANNEL_INVALID');
+  assert.equal(invalid.requested, 'mystery');
 });
 
 test('ports: 中转站有配置时被选中，宿主 llm 可用时也能选中', () => {
@@ -230,6 +249,9 @@ test('ports: 中转站有配置时被选中，宿主 llm 可用时也能选中',
   const fakeCtx = { get: (name) => (name === 'llm' ? { stream: async function* () {} } : null) };
   const withDsh = pickPort({ ctx: fakeCtx, config: { channel: 'auto' } });
   assert.equal(withDsh.mode, 'dsh');
+  const missingDsh = pickPort({ ctx: null, config: { channel: 'dsh' }, env: {} });
+  assert.equal(missingDsh.mode, 'unavailable');
+  assert.equal(missingDsh.code, 'CHANNEL_UNAVAILABLE');
   const dshPort = createDshPort({ ctx: {} });
   assert.equal(dshPort.available, false);
 });

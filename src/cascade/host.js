@@ -3,11 +3,11 @@
  * 每个可选项先探测再注册；服务缺席时降级不抛错，插件不会把宿主搞挂。
  */
 import { createServer } from 'node:http';
-import { join } from 'node:path';
+import { resolve } from 'node:path';
 import manifest from '../../package.json' with { type: 'json' };
 import { createStore, newRoundId } from './store.js';
 import { createEngine } from './engine.js';
-import { createGateway, pickPort } from './gateway/index.js';
+import { createGateway, pickPort, channelError } from './gateway/index.js';
 import { DEFAULT_POOL, discoverPool } from './pool.js';
 import { createCascadeHandler } from './panel/api.js';
 import { createRunRegistry } from './runs.js';
@@ -19,7 +19,7 @@ import { buildTask, summarizeTask } from './task.js';
 import { LIMITS, NODE_STATUS, TASK_STATUS } from './shared/constants.js';
 import { createEvalHarness } from './eval/harness.js';
 import { createSimPort } from './gateway/ports.js';
-import { toAnnotations } from './eval/cases.js';
+import { EVAL_CASES, toAnnotations } from './eval/cases.js';
 import { answerTraceQuestion } from './panel/answer.js';
 
 export const PLUGIN_NAME = 'cascade';
@@ -100,14 +100,33 @@ function loggerOf(ctx) {
   };
 }
 
-/** 工作区解析顺序：代理自带路径 → 配置 → 进程 cwd。 */
-export function resolveWorkspace(agent, config = {}) {
+/**
+ * 解析落盘工作区：显式配置 workspace 优先；会话调用优先 DSH workingDirectory.get(session)，
+ * 再取 session.header.cwd；面板没有会话时用 workingDirectory.defaultDirectory。
+ * 保留旧 agent 字段兜底，最后才回退进程 cwd。
+ * @param {object|null} agent 宿主 Agent（可为 null）
+ * @param {{ workspace?: string }} [config] 插件配置
+ * @param {{ get?: (session: object) => string, defaultDirectory?: string }|null} [workingDirectory] DSH workingDirectory 服务
+ */
+export function resolveWorkspace(agent, config = {}, workingDirectory = null) {
+  const configured = typeof config?.workspace === 'string' ? config.workspace.trim() : '';
+  if (configured.length > 0) return configured;
+  const session = agent?.session;
+  if (session && workingDirectory && typeof workingDirectory.get === 'function') {
+    try {
+      const value = workingDirectory.get(session);
+      if (typeof value === 'string' && value.trim().length > 0) return value;
+    } catch {
+      // 服务读失败时继续用会话字段兜底
+    }
+  }
   const candidates = [
     agent?.workspace?.path,
     agent?.workspacePath,
-    agent?.session?.cwd,
+    session?.header?.cwd,
+    session?.cwd,
     agent?.cwd,
-    config.workspace,
+    typeof workingDirectory?.defaultDirectory === 'string' ? workingDirectory.defaultDirectory : undefined,
     typeof process !== 'undefined' ? process.cwd() : '.',
   ];
   for (const value of candidates) if (typeof value === 'string' && value.trim().length > 0) return value;
@@ -121,8 +140,10 @@ function ownerOf(agent) {
 
 function statusSummary(round) {
   const nodes = (round.nodes ?? []).map((run) => run.nodeId + ':' + run.status).join(' ');
+  const channel = round.channel ?? '未记录';
   return [
     '轨迹 ' + round.roundId + ' · ' + (round.status === 'done' ? '完成' : round.status),
+    '通道 ' + channel + (round.channelFallback ? '（回落）' : '') + (round.channelReason ? ' · ' + round.channelReason : ''),
     '节点 ' + nodes,
     round.earlyStop ? '在 MN-1 早停，' + (round.skipped ?? []).join('、') + ' 未执行' : round.judgeEntered ? '进入 MN 裁决' : '未进入裁决',
     '指标 通过率 ' + fmt(round.metrics?.passRate) + ' · 异议率 ' + fmt(round.metrics?.disagreeRate) + ' · 闭环率 ' + fmt(round.metrics?.closureRate) + ' · 节省率 ' + fmt(round.metrics?.savedTokenRate),
@@ -137,10 +158,11 @@ function fmt(value) {
 
 /**
  * @param {object} ctx Cordis 上下文
- * @param {{ workspace?: string, channel?: string, relayBaseUrl?: string, relayApiKey?: string, tokenLimit?: number, nodeTimeoutMs?: number, route?: boolean, panel?: boolean, panelPort?: number }} [config]
+ * @param {{ workspace?: string, channel?: string, allowSimFallback?: boolean, relayBaseUrl?: string, relayApiKey?: string, tokenLimit?: number, nodeTimeoutMs?: number, route?: boolean, panel?: boolean, panelPort?: number }} [config]
  */
 export function createCascadeHostPlugin(ctx, config = {}) {
   const log = loggerOf(ctx);
+  const workspaceFor = (agent) => resolveWorkspace(agent, config, readService(ctx, 'workingDirectory'));
   const disposers = [];
   const contexts = new Map();
   const verifier = createTokenVerifier();
@@ -150,50 +172,113 @@ export function createCascadeHostPlugin(ctx, config = {}) {
   let panelServer = null;
   let panelMounted = false;
 
-  /** 一个工作区一套 store/engine/gateway；面板与工具共用。 */
-  function contextFor(workspace) {
-    const key = String(workspace ?? '.');
-    if (contexts.has(key)) return contexts.get(key);
-    const store = createStore({ workspace: key, root: config.storageRoot || undefined });
-    // provider 名单是可增长的数组：通道拿到的是同一个引用，
-    // 异步发现完成后新路由立刻生效，不用重建通道。
-    const providerNames = [];
-    const picked = pickPort({
+  function channelConfig() {
+    return {
+      channel: config.channel ?? 'auto',
+      allowSimFallback: config.allowSimFallback === true,
+      relayBaseUrl: config.relayBaseUrl,
+      relayApiKey: config.relayApiKey,
+      anthropicBaseUrl: config.anthropicBaseUrl,
+      anthropicApiKey: config.anthropicApiKey,
+      defaultProvider: config.defaultProvider ?? '',
+    };
+  }
+
+  function pickPortFor(entry) {
+    return pickPort({
       ctx,
-      providers: providerNames,
-      config: {
-        channel: config.channel ?? 'auto',
-        relayBaseUrl: config.relayBaseUrl,
-        relayApiKey: config.relayApiKey,
-        anthropicBaseUrl: config.anthropicBaseUrl,
-        anthropicApiKey: config.anthropicApiKey,
-        defaultProvider: config.defaultProvider ?? '',
-      },
+      // 名单未就绪时传惰性函数而不是空数组：DSH 端口会在发请求前向 llm.listProviders() 求证。
+      providers: () => (entry.providerNames.length > 0 ? entry.providerNames : null),
+      config: channelConfig(),
       annotations: toAnnotations(),
       nodeCount: 4,
       skillOn: true,
     });
-    const gateway = createGateway({
-      port: picked.port,
-      nodeTimeoutMs: config.nodeTimeoutMs ?? LIMITS.NODE_TIMEOUT_MS,
-    });
-    const engine = createEngine({ store, gateway });
+  }
+
+  function applyPicked(entry, picked) {
+    entry.port = picked.port ?? null;
+    entry.mode = picked.mode;
+    entry.channel = picked.channel ?? picked.mode;
+    entry.reason = picked.reason ?? null;
+    entry.fallback = Boolean(picked.fallback);
+    entry.requested = picked.requested ?? null;
+    entry.code = picked.code ?? null;
+  }
+
+  function channelInfo(entry) {
+    return {
+      channel: entry.mode,
+      requested: entry.requested,
+      fallback: Boolean(entry.fallback),
+      reason: entry.reason ?? null,
+      code: entry.code ?? null,
+    };
+  }
+
+  function channelFailure(entry) {
+    return channelError({ code: entry.code, reason: entry.reason, requested: entry.requested });
+  }
+
+  /** 每次 run 前重新解析通道：llm 服务迟到时可以从 unavailable 恢复。 */
+  async function prepareEntryForRun(entry) {
+    if (entry.poolSource === 'default' || entry.providerNames.length === 0) {
+      await ensurePool(entry);
+      if (entry.poolSource === 'default' || entry.providerNames.length === 0) {
+        const retry = discoverModels(entry).catch((error) => {
+          log?.warn?.('cascade 模型发现失败：' + (error?.message ?? error));
+        });
+        entry.ready = retry;
+        await Promise.race([retry, new Promise((resolve) => setTimeout(resolve, POOL_DISCOVERY_WAIT_MS))]);
+      }
+    }
+    applyPicked(entry, pickPortFor(entry));
+    if (entry.gateway) entry.gateway.label = CHANNEL_LABEL[entry.mode] ?? entry.mode;
+    if (!entry.port) throw channelFailure(entry);
+    return entry;
+  }
+
+  /** 一个工作区一套 store/engine/gateway；面板与工具共用，通道在每次 run 前刷新。 */
+  function contextFor(workspace) {
+    const key = String(workspace ?? '.');
+    if (contexts.has(key)) return contexts.get(key);
+    const store = createStore({ workspace: key, root: config.storageRoot || undefined });
+    const providerNames = [];
     const entry = {
       store,
-      gateway,
-      engine,
+      gateway: null,
+      engine: null,
       runs: createRunRegistry(),
-      mode: picked.mode,
-      reason: picked.reason,
-      port: picked.port,
+      mode: 'unavailable',
+      channel: 'unavailable',
+      reason: null,
+      fallback: false,
+      requested: null,
+      code: 'CHANNEL_UNAVAILABLE',
+      port: null,
       providerNames,
       pool: [...DEFAULT_POOL],
       poolSource: 'default',
       ready: null,
     };
+    applyPicked(entry, pickPortFor(entry));
+    entry.gateway = createGateway({
+      // 端口动态解析：contextFor 首次创建时可能还没有真实通道，之后每次 run 前会刷新 entry.port。
+      port: {
+        get id() { return entry.mode; },
+        get label() { return CHANNEL_LABEL[entry.mode] ?? entry.mode; },
+        async *stream(request = {}) {
+          if (!entry.port) throw channelFailure(entry);
+          yield* entry.port.stream(request);
+        },
+      },
+      nodeTimeoutMs: config.nodeTimeoutMs ?? LIMITS.NODE_TIMEOUT_MS,
+    });
+    entry.engine = createEngine({ store, gateway: entry.gateway, channel: () => channelInfo(entry) });
     entry.ready = discoverModels(entry).catch((error) => {
       log?.warn?.('cascade 模型发现失败，沿用兜底池：' + (error?.message ?? error));
     });
+    entry.refreshChannel = () => prepareEntryForRun(entry);
     contexts.set(key, entry);
     return entry;
   }
@@ -245,8 +330,9 @@ export function createCascadeHostPlugin(ctx, config = {}) {
 
   /** 工具里跑一局：默认取场景默认技能与队列，允许显式覆盖。 */
   async function runOne(input, agent, signal) {
-    const workspace = resolveWorkspace(agent, config);
+    const workspace = workspaceFor(agent);
     const entry = await ensurePool(contextFor(workspace));
+    await prepareEntryForRun(entry);
     const scenarioId = String(input?.scenarioId ?? 'architecture');
     const scenario = getScenario(scenarioId);
     if (!scenario) throw new Error('未知场景：' + scenarioId);
@@ -326,7 +412,7 @@ export function createCascadeHostPlugin(ctx, config = {}) {
             generatedAt: new Date().toISOString(),
             replayPath: round.roundId + '/replay.jsonl',
           });
-          await contextFor(resolveWorkspace(agent, config)).store.writeReport(task.id, round.roundId, report);
+          await contextFor(workspaceFor(agent)).store.writeReport(task.id, round.roundId, report);
           return {
             kind: 'success',
             text: ['任务 ' + task.id, statusSummary(round), '', round.final?.body ?? ''].join('\n'),
@@ -338,10 +424,10 @@ export function createCascadeHostPlugin(ctx, config = {}) {
     });
 
     registerCommand({
-      name: 'cascade.list',
+      name: 'cascade-list',
       description: '列出当前工作区的级联推演任务',
       handler: async ({ agent }) => {
-        const entry = contextFor(resolveWorkspace(agent, config));
+        const entry = contextFor(workspaceFor(agent));
         const tasks = await entry.store.listTasks();
         if (tasks.length === 0) return { kind: 'success', text: '还没有任务（' + entry.store.root + '）' };
         return {
@@ -354,13 +440,13 @@ export function createCascadeHostPlugin(ctx, config = {}) {
     });
 
     registerCommand({
-      name: 'cascade.show',
+      name: 'cascade-show',
       description: '查看某个任务最近一条轨迹的报告',
       input: { hint: '<taskId>' },
       handler: async ({ agent, rawInput }) => {
         const taskId = String(rawInput ?? '').trim();
-        if (!taskId) return { kind: 'error', text: '用法：/cascade.show <taskId>' };
-        const entry = contextFor(resolveWorkspace(agent, config));
+        if (!taskId) return { kind: 'error', text: '用法：/cascade-show <taskId>' };
+        const entry = contextFor(workspaceFor(agent));
         const task = await entry.store.readTask(taskId);
         if (!task) return { kind: 'error', text: '找不到该任务：' + taskId };
         const roundId = task.latestRoundId;
@@ -411,7 +497,11 @@ export function createCascadeHostPlugin(ctx, config = {}) {
           const { task, round } = await runOne(input, context?.agent ?? null, context?.signal);
           return {
             text: ['任务 ' + task.id, statusSummary(round), '', round.final?.body ?? ''].join('\n'),
-            value: { taskId: task.id, roundId: round.roundId, metrics: round.metrics, final: round.final?.body ?? '' },
+            value: {
+              taskId: task.id, roundId: round.roundId, metrics: round.metrics, final: round.final?.body ?? '',
+              channel: round.channel ?? null, channelRequested: round.channelRequested ?? null,
+              channelFallback: Boolean(round.channelFallback), channelReason: round.channelReason ?? null,
+            },
           };
         },
       },
@@ -426,7 +516,7 @@ export function createCascadeHostPlugin(ctx, config = {}) {
         },
         output: TEXT_OUTPUT,
         execute: async (input, context) => {
-          const entry = contextFor(resolveWorkspace(context?.agent ?? null, config));
+          const entry = contextFor(workspaceFor(context?.agent ?? null));
           const taskId = String(input?.taskId ?? '');
           const current = entry.runs.current(taskId);
           if (!current) return { text: '该任务当前没有在跑的流水线：' + taskId, value: { cancelled: false } };
@@ -444,7 +534,7 @@ export function createCascadeHostPlugin(ctx, config = {}) {
         parameters: { type: 'object', additionalProperties: false, properties: {}, required: [] },
         output: TEXT_OUTPUT,
         execute: async (input, context) => {
-          const entry = contextFor(resolveWorkspace(context?.agent ?? null, config));
+          const entry = contextFor(workspaceFor(context?.agent ?? null));
           const tasks = await entry.store.listTasks();
           return {
             text: tasks.length === 0 ? '还没有任务' : tasks.map((task) => task.id + '  ' + task.status + '  ' + task.title).join('\n'),
@@ -463,7 +553,7 @@ export function createCascadeHostPlugin(ctx, config = {}) {
         },
         output: TEXT_OUTPUT,
         execute: async (input, context) => {
-          const entry = contextFor(resolveWorkspace(context?.agent ?? null, config));
+          const entry = contextFor(workspaceFor(context?.agent ?? null));
           const task = await entry.store.readTask(String(input?.taskId ?? ''));
           if (!task) return { text: '找不到该任务', value: null };
           const roundId = String(input?.roundId ?? task.latestRoundId ?? '');
@@ -492,7 +582,7 @@ export function createCascadeHostPlugin(ctx, config = {}) {
         },
         output: TEXT_OUTPUT,
         execute: async (input, context) => {
-          const entry = contextFor(resolveWorkspace(context?.agent ?? null, config));
+          const entry = contextFor(workspaceFor(context?.agent ?? null));
           const task = await entry.store.readTask(String(input?.taskId ?? ''));
           if (!task) return { text: '找不到该任务', value: null };
           const roundId = String(input?.roundId ?? task.latestRoundId ?? '');
@@ -512,7 +602,7 @@ export function createCascadeHostPlugin(ctx, config = {}) {
           type: 'object',
           additionalProperties: false,
           properties: {
-            caseIds: { type: 'array', items: { type: 'string' }, description: '用例 id，留空跑全部 16 个' },
+            caseIds: { type: 'array', items: { type: 'string' }, description: '用例 id，留空跑全部 ' + EVAL_CASES.length + ' 个' },
             groups: { type: 'array', items: { type: 'string', enum: ['A', 'B', 'C'] }, description: '组别，默认三组' },
             ablation: { type: 'boolean', description: '是否跑消融，默认 true' },
           },
@@ -520,21 +610,15 @@ export function createCascadeHostPlugin(ctx, config = {}) {
         },
         output: TEXT_OUTPUT,
         execute: async (input, context) => {
-          const workspace = resolveWorkspace(context?.agent ?? null, config);
-          // 评测也要用真实路由与已发现的池，否则队列名对不上宿主，直接落回离线模拟。
+          const workspace = workspaceFor(context?.agent ?? null);
+          // 评测开始前同样重新解析真实通道；不可用就 fail-closed，不能继续评分。
           const entry = await ensurePool(contextFor(workspace));
+          await prepareEntryForRun(entry);
           const harness = createEvalHarness({
             workspace,
-            config: {
-              channel: config.channel ?? 'auto',
-              relayBaseUrl: config.relayBaseUrl,
-              relayApiKey: config.relayApiKey,
-              anthropicBaseUrl: config.anthropicBaseUrl,
-              anthropicApiKey: config.anthropicApiKey,
-              defaultProvider: config.defaultProvider ?? '',
-            },
+            config: channelConfig(),
             ctx,
-            providers: entry.providerNames,
+            providers: () => (entry.providerNames.length > 0 ? entry.providerNames : null),
             pool: entry.pool,
           });
           const result = await harness.run({
@@ -544,7 +628,11 @@ export function createCascadeHostPlugin(ctx, config = {}) {
           });
           return {
             text: result.report,
-            value: { runId: result.runId, groups: result.groups, reportPath: result.reportPath },
+            value: {
+              runId: result.runId, groups: result.groups, reportPath: result.reportPath,
+              channel: result.config?.channel ?? null, channelFallback: Boolean(result.config?.channelFallback),
+              channelReason: result.config?.channelReason ?? null,
+            },
           };
         },
       },
@@ -565,28 +653,24 @@ export function createCascadeHostPlugin(ctx, config = {}) {
     // duplicate prefix route，先挂上的那份才是有效的，直接认领。
     if (panelMounted) return true;
     if (!webServer || typeof webServer.register !== 'function') return false;
-    const entry = contextFor(resolveWorkspace(null, config));
+    const entry = contextFor(workspaceFor(null));
     const api = createCascadeHandler({
       store: entry.store,
       engine: entry.engine,
       runs: entry.runs,
-      channel: entry.mode,
-      channelLabel: CHANNEL_LABEL[entry.mode] ?? entry.mode,
+      channel: () => entry.mode,
+      channelLabel: () => CHANNEL_LABEL[entry.mode] ?? entry.mode,
       channelReason: () => entry.reason,
+      channelFallback: () => entry.fallback,
+      channelRequested: () => entry.requested,
+      beforeRun: () => prepareEntryForRun(entry),
       pool: () => entry.pool,
       poolSource: () => entry.poolSource,
       evalOptions: {
         ctx,
-        providers: entry.providerNames,
-        pool: entry.pool,
-        config: {
-          channel: config.channel ?? 'auto',
-          relayBaseUrl: config.relayBaseUrl,
-          relayApiKey: config.relayApiKey,
-          anthropicBaseUrl: config.anthropicBaseUrl,
-          anthropicApiKey: config.anthropicApiKey,
-          defaultProvider: config.defaultProvider ?? '',
-        },
+        providers: () => (entry.providerNames.length > 0 ? entry.providerNames : null),
+        get pool() { return entry.pool; },
+        config: channelConfig(),
       },
       verifier,
       requireAuth: config.requireAuth,
@@ -629,28 +713,24 @@ export function createCascadeHostPlugin(ctx, config = {}) {
   async function startStandalonePanel() {
     if (config.panel === false || panelMounted || panelUrl) return;
     try {
-      const entry = contextFor(resolveWorkspace(null, config));
+      const entry = contextFor(workspaceFor(null));
       const handler = createCascadeHandler({
         store: entry.store,
         engine: entry.engine,
         runs: entry.runs,
-        channel: entry.mode,
-        channelLabel: CHANNEL_LABEL[entry.mode] ?? entry.mode,
+        channel: () => entry.mode,
+        channelLabel: () => CHANNEL_LABEL[entry.mode] ?? entry.mode,
         channelReason: () => entry.reason,
+        channelFallback: () => entry.fallback,
+        channelRequested: () => entry.requested,
+        beforeRun: () => prepareEntryForRun(entry),
         pool: () => entry.pool,
         poolSource: () => entry.poolSource,
         evalOptions: {
           ctx,
-          providers: entry.providerNames,
-          pool: entry.pool,
-          config: {
-            channel: config.channel ?? 'auto',
-            relayBaseUrl: config.relayBaseUrl,
-            relayApiKey: config.relayApiKey,
-            anthropicBaseUrl: config.anthropicBaseUrl,
-            anthropicApiKey: config.anthropicApiKey,
-            defaultProvider: config.defaultProvider ?? '',
-          },
+          providers: () => (entry.providerNames.length > 0 ? entry.providerNames : null),
+          get pool() { return entry.pool; },
+          config: channelConfig(),
         },
         verifier,
         requireAuth: config.requireAuth,
@@ -737,6 +817,6 @@ export function createCascadeHostPlugin(ctx, config = {}) {
     },
     statuses: { NODE_STATUS, TASK_STATUS },
     mountPath: MOUNT_PATH,
-    storageRoot: join(resolveWorkspace(null, config), config.storageRoot || '.cascade'),
+    storageRoot: resolve(workspaceFor(null), config.storageRoot || '.cascade'),
   };
 }

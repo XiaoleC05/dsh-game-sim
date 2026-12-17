@@ -196,6 +196,15 @@ test('store: 任务、事件序号、快照、报告、回放与审计都能落�
   assert.ok(onDisk.includes('迁移方案'));
 });
 
+test('store: 相对 root 相对工作区解析，绝对 root 保持原样', async () => {
+  const workspace = await tempDir('store-root');
+  const relative = createStore({ workspace, root: 'trails' });
+  assert.equal(relative.root, join(workspace, 'trails'));
+  const absolute = await tempDir('store-abs');
+  const explicit = createStore({ workspace, root: absolute });
+  assert.equal(explicit.root, absolute);
+});
+
 test('store: 路径注入被拒绝', async () => {
   const workspace = await tempDir('guard');
   const store = createStore({ workspace });

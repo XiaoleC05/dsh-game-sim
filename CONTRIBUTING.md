@@ -6,9 +6,9 @@
 
 ```bash
 node --version          # 需要 >= 22
-git clone https://github.com/XiaoleC05/dsh-game-sim.git
-cd dsh-game-sim
-npm test                # 193 项单元/集成/视图级测试
+git clone https://github.com/XiaoleC05/dsh-workbench.git
+cd dsh-workbench/packages/game-sim
+npm test                # 218 项单元/集成/视图级测试
 npm run accept:cascade  # 20 项离线验收，不联网
 ```
 
@@ -17,9 +17,9 @@ npm run accept:cascade  # 20 项离线验收，不联网
 常用入口：
 
 ```bash
-npm run cascade -- --question "单体订单系统要不要拆微服务？" --scenario architecture
-npm run cascade:panel   # http://127.0.0.1:57510/panel/
-npm run cascade:eval -- --cases arch-01,debt-01
+npm run cascade -- --question "单体订单系统要不要拆微服务？" --scenario architecture --channel sim
+npm run cascade:panel -- --channel sim   # http://127.0.0.1:57510/panel/
+npm run cascade:eval -- --cases arch-01,debt-01 --channel sim
 ```
 
 ## 分层约束

@@ -7,7 +7,7 @@ import { parseArgs } from 'node:util';
 import { createServer } from 'node:http';
 import { createStore } from '../src/cascade/store.js';
 import { createEngine } from '../src/cascade/engine.js';
-import { createGateway, pickPort } from '../src/cascade/gateway/index.js';
+import { createGateway, pickPort, channelError } from '../src/cascade/gateway/index.js';
 import { createCascadeHandler } from '../src/cascade/panel/api.js';
 import { buildTask } from '../src/cascade/task.js';
 import { getScenario, SCENARIO_IDS } from '../src/cascade/scenarios.js';
@@ -25,7 +25,7 @@ function usage() {
   return [
     '用法：',
     '  cascade run   --question "问题" [--scenario architecture] [--skill arch-review] [--models a,b,c,d]',
-    '                [--channel auto|dsh|relay|sim] [--token-limit 60000] [--workspace DIR]',
+    '                [--channel auto|dsh|relay|anthropic|sim] [--allow-sim-fallback] [--token-limit 60000] [--workspace DIR]',
     '  cascade list  [--workspace DIR]',
     '  cascade show  --task <taskId> [--round <roundId>] [--workspace DIR]',
     '  cascade eval  [--cases arch-01,debt-02] [--groups A,B,C] [--no-ablation] [--workspace DIR]',
@@ -47,6 +47,7 @@ async function main(argv) {
       skill: { type: 'string' },
       models: { type: 'string' },
       channel: { type: 'string' },
+      'allow-sim-fallback': { type: 'boolean' },
       'token-limit': { type: 'string' },
       workspace: { type: 'string' },
       task: { type: 'string' },
@@ -60,14 +61,25 @@ async function main(argv) {
   const command = positionals[0];
   const workspace = values.workspace ?? process.cwd();
   const store = createStore({ workspace });
-  const picked = pickPort({
-    config: { channel: values.channel ?? 'auto' },
-    annotations: toAnnotations(),
-    nodeCount: 4,
-    skillOn: true,
-  });
-  const gateway = createGateway({ port: picked.port, nodeTimeoutMs: LIMITS.NODE_TIMEOUT_MS });
-  const engine = createEngine({ store, gateway });
+  const channelConfig = { channel: values.channel ?? 'auto', allowSimFallback: values['allow-sim-fallback'] === true };
+  let runtime = null;
+  const runtimeOf = () => {
+    if (runtime) return runtime;
+    const picked = pickPort({
+      config: channelConfig,
+      annotations: toAnnotations(),
+      nodeCount: 4,
+      skillOn: true,
+    });
+    if (!picked.port) throw channelError(picked);
+    const gateway = createGateway({ port: picked.port, nodeTimeoutMs: LIMITS.NODE_TIMEOUT_MS });
+    const engine = createEngine({
+      store, gateway,
+      channel: { channel: picked.mode, requested: picked.requested, fallback: picked.fallback, reason: picked.reason, code: picked.code },
+    });
+    runtime = { picked, gateway, engine };
+    return runtime;
+  };
 
   if (command === 'run') {
     const question = String(values.question ?? '').trim();
@@ -92,8 +104,9 @@ async function main(argv) {
       },
     });
     if (!built.ok) throw new Error(built.message);
+    const { picked, engine } = runtimeOf();
     const task = await store.createTask(built.task);
-    log('通道    ' + picked.mode + (picked.reason ? '（' + picked.reason + '）' : ''));
+    log('通道    ' + picked.mode + (picked.fallback ? '（回落）' : '') + (picked.reason ? '（' + picked.reason + '）' : ''));
     const { latest } = await engine.run(task);
     log('任务    ' + task.id);
     log('轨迹    ' + latest.roundId);
@@ -120,6 +133,9 @@ async function main(argv) {
       scenarioName: scenario.name,
       skillName: SKILLS[skillId].name,
       channel: picked.mode,
+      channelRequested: picked.requested,
+      channelFallback: picked.fallback,
+      channelReason: picked.reason,
     });
     log('');
     log('报告    ' + task.id + '/' + latest.roundId + '/report.md（' + report.length + ' 字符）');
@@ -147,14 +163,13 @@ async function main(argv) {
         buildReport(snapshot, task, {
           scenarioName: getScenario(task.scenarioId)?.name,
           skillName: SKILLS[task.skillId]?.name,
-          channel: picked.mode,
         }),
     );
     return 0;
   }
 
   if (command === 'eval') {
-    const harness = createEvalHarness({ workspace, config: { channel: values.channel ?? 'auto' } });
+    const harness = createEvalHarness({ workspace, config: channelConfig });
     const result = await harness.run({
       caseIds: values.cases ? values.cases.split(',').map((item) => item.trim()).filter(Boolean) : undefined,
       groups: values.groups ? values.groups.split(',').map((item) => item.trim().toUpperCase()).filter(Boolean) : undefined,
@@ -166,7 +181,11 @@ async function main(argv) {
   }
 
   if (command === 'panel') {
-    const handler = createCascadeHandler({ store, engine, channel: picked.mode, basePath: '' });
+    const { picked, engine } = runtimeOf();
+    const handler = createCascadeHandler({
+      store, engine, channel: picked.mode, basePath: '',
+      channelReason: picked.reason, channelFallback: picked.fallback, channelRequested: picked.requested,
+    });
     const start = Number(values.port) || 57510;
     const server = createServer((req, res) => handler.handle(req, res));
     const port = await new Promise((resolve, reject) => {
