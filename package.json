@@ -7,8 +7,7 @@
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/XiaoleC05/dsh-workbench.git",
-    "directory": "packages/game-sim"
+    "url": "git+https://github.com/XiaoleC05/dsh-game-sim.git"
   },
   "keywords": [
     "dsh",
