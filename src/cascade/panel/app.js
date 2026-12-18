@@ -11,6 +11,7 @@ import * as diffView from './views/diff.js';
 import * as metricsView from './views/metrics.js';
 import * as replayView from './views/replay.js';
 import * as evalView from './views/eval.js';
+import { installTitleTooltips } from './tooltip.js';
 
 const API_BASE = './../api';
 const STORE_KEY = 'cascade.panel.context';

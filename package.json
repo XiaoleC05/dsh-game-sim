@@ -1,6 +1,6 @@
 {
   "name": "@local/dsh-game-sim",
-  "version": "0.11.0",
+  "version": "0.11.1",
   "private": true,
   "type": "module",
   "description": "多模型协作中心：同题对比、按规则分工、接力复核接入 Harness 子代理，协同推演、模型评测与历史保留 Cascade 引擎。",

@@ -2,6 +2,10 @@
 
 遵循 [Conventional Commits](https://www.conventionalcommits.org/) 与 [SemVer](https://semver.org/lang/zh-CN/)。`feat` → minor，`fix` → patch，`!` 或 `BREAKING CHANGE` → major。
 
+## 0.11.1 — 2026-12-18
+
+- 控制台面板的浏览器 title 提示框（技能标准徽章、可见性徽章、节点编号提示、时间戳、Token 占比和连接状态）改用与 DSH 原生风格一致的悬浮 Tooltip，带延迟、定位翻转和滚动/Escape 关闭。
+
 ## 0.11.0 — 2026-12-17
 
 - **多模型协作中心**：主导航升级为同题对比、智能分工、接力复核、协同推演、模型评测、历史六个入口。前三个入口直接经 `ctx.connection.rpc.call('/harness-settings', ...)` 调用 Harness owner RPC（overview / load / collaborate），模型合并 `load` 与 `ctx.remote.models.catalog()`，原生引擎模型只取 catalog；目标会话只来自 `overview.tasks`，校验 2–4 个模型与 prompt，取消时 abort signal，错误码映射中文。后三个入口通过 iframe hash（`#/setup`、`#/eval`、`#/history`）复用原 Cascade 面板；Cascade 后端、存储、历史与内部详情路由不变。（#9）
