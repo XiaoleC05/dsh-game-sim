@@ -50,7 +50,7 @@ test('manifest：exports 只有协同推演，dsh 段声明 patch 与 web client
     'index.js', 'client.js', 'cordis.patch.yml', 'bin/cascade.js', 'src/cascade',
     'locale/*.json', 'icon.svg', 'docs/API.md', 'docs/CASCADE.md', 'docs/CONFIG.md', 'CHANGELOG.md',
   ]));
-  assert.equal(pkg.engines.dsh, '^0.3.0-rc.3');
+  assert.equal(pkg.engines.dsh, '^0.4.0-alpha.2');
   for (const script of Object.keys(pkg.scripts)) {
     assert.equal(/gamesim|accept:(converge|artifacts|panel|llm|host|live)/.test(script), false, '残留脚本 ' + script);
   }

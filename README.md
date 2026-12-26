@@ -5,7 +5,7 @@
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 ![Node >= 22](https://img.shields.io/badge/node-%3E%3D22-339933)
 
-> 兼容 DSH 0.3.0-rc.3 · 当前版本 0.11.1 · 源码 [XiaoleC05/dsh-game-sim](https://github.com/XiaoleC05/dsh-game-sim) · [变更日志](CHANGELOG.md) · [MIT 许可](LICENSE)
+> 适配 DSH 0.4.0-alpha.2 · 当前版本 0.4.0-alpha.2 · 源码 [XiaoleC05/dsh-game-sim](https://github.com/XiaoleC05/dsh-game-sim) · [变更日志](CHANGELOG.md) · [MIT 许可](LICENSE)
 
 DSH 插件，也能独立跑。解决的是「单个模型说的方案，没人复核就直接用了」——把审查做成流水线，把异议、理由和 Token 花销全部留痕，事后能回放、能追问、能从任意节点分叉重跑。
 
@@ -23,8 +23,8 @@ Token   1254/120000
 前置要求：Node ≥ 22。不需要数据库、不需要 Redis、不需要 API Key、不需要构建步骤。
 
 ```bash
-git clone https://github.com/XiaoleC05/dsh-workbench.git
-cd dsh-workbench/本仓库根目录
+git clone https://github.com/XiaoleC05/dsh-game-sim.git
+cd dsh-game-sim
 node bin/cascade.js run --question "单体订单系统要不要拆微服务？" --scenario architecture --channel sim
 ```
 
@@ -43,15 +43,15 @@ npm run accept:cascade           # 20 项离线验收，不联网
 
 ## 装进 DSH
 
-需要 DSH `0.3.0-rc.3` 或更高的 `0.3.x`；更早的 `0.2.x` 请继续用插件的 `0.9.1`。
+需要 DSH `0.4.0-alpha.2`（`engines.dsh` 声明 `^0.4.0-alpha.2`）；更早的 DSH `0.3.x` 请继续用插件的 `0.11.1`。
 
-唯一安装源是 独立仓库 GitHub Releases：tag `game-sim-v0.11.1`，资产 `local-dsh-game-sim-0.11.1.tgz`（显示名与 panel id 兼容历史命名）。在 [GitHub Releases](https://github.com/XiaoleC05/dsh-workbench/releases) 找到该 tag 下载资产，在下载目录执行安装命令。
+安装源是本仓库 GitHub Releases：tag `game-sim-v0.4.0-alpha.2`，资产 `local-dsh-game-sim-0.4.0-alpha.2.tgz`（显示名与 panel id 兼容历史命名）。在 [GitHub Releases](https://github.com/XiaoleC05/dsh-game-sim/releases) 找到该 tag 下载资产，在下载目录执行安装命令。
 
 ```powershell
-dsh plugin add ./local-dsh-game-sim-0.11.1.tgz
+dsh plugin add ./local-dsh-game-sim-0.4.0-alpha.2.tgz
 ```
 
-Workbench 受管的 `game-sim` 可在工作台插件管理中检查更新，一次性升级到 0.11.1；不保留旧版本。也可在 DSH 插件管理页添加安装包的绝对路径，开发时用源码目录的绝对路径。安装结果为 `applied` 时立即生效，为 `restart-required` 时按提示重启。旧独立 `dsh-game-sim` 仓库不再作为安装来源。
+也可在 DSH 插件管理页添加安装包的绝对路径，开发时用源码目录的绝对路径。安装结果为 `applied` 时立即生效，为 `restart-required` 时按提示重启。
 
 升级前备份自定义配置和任务数据。安装时如返回 `already-installed`，在同一 profile 中移除旧包后再添加新版。
 
@@ -83,7 +83,7 @@ Workbench 受管的 `game-sim` 可在工作台插件管理中检查更新，一�
 - 模型由 `load` 的 engines 与 `ctx.remote.models.catalog()` 的 groups 按 `provider/model` 去重合并；原生引擎模型只取 catalog，外部引擎合并两边。
 - 提交前校验 2–4 个不重复模型、非空 prompt（≤12000 字）与分工 ≤16 行；`routes` 保持勾选顺序，只有分工附带 `prefer`。
 - 运行中可取消，取消时 abort 传给 RPC 的 signal；错误码映射中文；提交期间禁用重复提交；切换页签或离开页面会 abort。
-- 插件客户端根 `inject` 只声明 `['slots']`；`connection`、`remote`、`remote.models` 通过可选 `ctx.inject` 子作用域接入。缺少这些服务时协作页显示未连接提示，Cascade iframe 仍可用；manifest 的 `dsh.client.inject` 同步加载 connection 与 API remotes 客户端包。
+- 插件客户端根 `inject` 只声明 `['slots']`；`connection`、`remote`、`remote:models` 通过可选 `ctx.inject` 子作用域接入。缺少这些服务时协作页显示未连接提示，Cascade iframe 仍可用；manifest 的 `dsh.client.inject` 同步加载 connection 与 API remotes 客户端包。
 
 iframe 入口用 hash 定位控制台内部视图，面板原有八个视图、只读/共享与内部详情路由都保留，进入后仍可在 iframe 里切换。Workbench 激活时（`__DSH_WORKBENCH_ACTIVE__`）隐藏侧栏自入口，standalone 安装保留原入口。
 
@@ -189,7 +189,7 @@ test/                  单元、集成、视图级与依赖守卫
 
 ## 项目状态
 
-当前版本为 0.11.1，适配 DSH `0.3.0-rc.3` 的插件工具契约。
+当前版本为 0.4.0-alpha.2，适配 DSH `0.4.0-alpha.2` 的插件工具契约。
 
 限制见 [docs/CASCADE.md](docs/CASCADE.md)。
 
@@ -200,7 +200,7 @@ test/                  单元、集成、视图级与依赖守卫
 
 ## 贡献
 
-贡献流程和协作规则见 [CONTRIBUTING.md](CONTRIBUTING.md) 与 [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md)。源码与问题跟踪在 [XiaoleC05/dsh-workbench](https://github.com/XiaoleC05/dsh-workbench) 的 本仓库根目录。
+贡献流程和协作规则见 [CONTRIBUTING.md](CONTRIBUTING.md) 与 [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md)。源码与问题跟踪在 [XiaoleC05/dsh-game-sim](https://github.com/XiaoleC05/dsh-game-sim)。
 
 ## 协议
 

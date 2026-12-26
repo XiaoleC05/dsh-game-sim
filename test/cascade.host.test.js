@@ -312,8 +312,9 @@ test('host: 没有 webServer 时不抛错（面板缺席也能用命令）', asy
 });
 
 test('host: 工作区解析优先显式配置，再取 workingDirectory 与会话 cwd', () => {
-  assert.equal(resolveWorkspace({ workspacePath: 'D:/a', session: { header: { cwd: 'D:/h' } } }, { workspace: 'D:/b' }), 'D:/b');
+  assert.equal(resolveWorkspace({ workspace: { path: 'D:/a' }, workspacePath: 'D:/a', cwd: 'D:/a', session: { header: { cwd: 'D:/h' } } }, { workspace: 'D:/b' }), 'D:/b');
   assert.equal(resolveWorkspace({}, { workspace: 'D:/b' }), 'D:/b');
+  assert.equal(resolveWorkspace({ workspace: { path: 'D:/removed-workspace' }, workspacePath: 'D:/removed-agent-path', cwd: 'D:/removed-agent-cwd', session: { header: {}, cwd: 'D:/removed-session-cwd' } }, { workspace: '' }), process.cwd(), 'DSH 0.4.0-alpha.2 已移除的 Agent/Workspace 字段不得再作为工作区来源');
   assert.equal(resolveWorkspace({ session: { header: { cwd: 'D:/h' } } }, { workspace: '' }), 'D:/h');
   const session = { header: { cwd: 'D:/h' } };
   const workingDirectory = { get: (value) => (value === session ? 'D:/w' : undefined), defaultDirectory: 'D:/default' };

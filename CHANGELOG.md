@@ -2,6 +2,13 @@
 
 遵循 [Conventional Commits](https://www.conventionalcommits.org/) 与 [SemVer](https://semver.org/lang/zh-CN/)。`feat` → minor，`fix` → patch，`!` 或 `BREAKING CHANGE` → major。
 
+## 0.4.0-alpha.2 — 2026-12-26
+
+- 版本与发布的 DSH `0.4.0-alpha.2` 对齐：`package.json` 的 `version` 改为 `0.4.0-alpha.2`、`engines.dsh` 改为 `^0.4.0-alpha.2`；README、CONTRIBUTING、ROADMAP 同步当前版本与安装标签/资产名。
+- 适配 Cordis 关联服务键：客户端 `ctx.inject`、服务查找与测试桩的 `remote.models` 改为 `remote:models`；属性访问 `ctx.remote.models.catalog()` 保持不变。
+- `resolveWorkspace` 按 DSH `0.4.0-alpha.2` 类型移除已不存在的旧候选字段（`agent.workspace.path`、`agent.workspacePath`、`session.cwd`、`agent.cwd`）；继续按显式 `workspace`、`workingDirectory.get(session)`、`session.header.cwd`、`workingDirectory.defaultDirectory`、进程 cwd 的顺序解析，并更新回归测试。
+- 清理 README/CONTRIBUTING 残留的旧 monorepo clone 路径、安装源链接与贡献入口，统一指向本仓库 `XiaoleC05/dsh-game-sim`。
+
 ## 0.11.1 — 2026-12-18
 
 - 控制台面板的浏览器 title 提示框（技能标准徽章、可见性徽章、节点编号提示、时间戳、Token 占比和连接状态）改用与 DSH 原生风格一致的悬浮 Tooltip，带延迟、定位翻转和滚动/Escape 关闭。

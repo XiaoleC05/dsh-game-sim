@@ -234,10 +234,10 @@ function applyPlugin(plugin, { services = {}, summaryStore } = {}) {
   const slotState = createSlots();
   const provided = {};
   const pendingInjections = [];
-  const ready = (deps) => deps.every((name) => name === 'remote.models'
-    ? (services['remote.models'] !== undefined || Boolean(services.remote && services.remote.models))
+  const ready = (deps) => deps.every((name) => name === 'remote:models'
+    ? (services['remote:models'] !== undefined || Boolean(services.remote && services.remote.models))
     : services[name] !== undefined);
-  const scopeOf = () => ({ ...services, get(name) { return services[name]; } });
+  const scopeOf = () => ({ ...services, get(name) { return name === 'remote:models' ? (services['remote:models'] ?? services.remote?.models) : services[name]; } });
   const ctx = {
     slots: slotState.slots,
     get(name) { return services[name]; },
@@ -464,6 +464,8 @@ test('client UI: connection 服务迟到时从降级提示切到协作表单并�
   services.remote = env.remote;
   const entry = app.pendingInjections.find((item) => item.deps.includes('connection'));
   assert.ok(entry, '应登记可选的 connection/remote 子作用域');
+  assert.ok(entry.deps.includes('remote:models'), 'remote 模型目录应使用冒号关联键');
+  assert.equal(entry.deps.includes('remote.models'), false, '不应继续注入旧点号关联键');
   assert.equal(entry.active, false);
   entry.active = true;
   const cleanup = entry.callback(app.scopeOf());
