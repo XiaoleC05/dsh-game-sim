@@ -53,7 +53,7 @@ dsh plugin add ./local-dsh-game-sim-0.4.0-alpha.2.tgz
 
 也可在 DSH 插件管理页添加安装包的绝对路径，开发时用源码目录的绝对路径。安装结果为 `applied` 时立即生效，为 `restart-required` 时按提示重启。
 
-升级前备份自定义配置和任务数据。安装时如返回 `already-installed`，在同一 profile 中移除旧包后再添加新版。
+升级前备份自定义配置和任务数据。从 `0.11.1` 改为 `0.4.0-alpha.2` 是按 DSH 对齐的 SemVer 降级，Workbench 更新器不会将其识别为升级；请用上方 `dsh plugin add` 或插件管理页手动选择新资产。安装时如返回 `already-installed`，在同一 profile 中移除旧包后再添加新版。
 
 插件激活后有四个入口，显式选择 `channel: sim` 即可离线使用，无需 API Key；默认是严格模式，要求真实通道可用。
 

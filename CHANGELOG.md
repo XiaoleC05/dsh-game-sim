@@ -8,6 +8,7 @@
 - 适配 Cordis 关联服务键：客户端 `ctx.inject`、服务查找与测试桩的 `remote.models` 改为 `remote:models`；属性访问 `ctx.remote.models.catalog()` 保持不变。
 - `resolveWorkspace` 按 DSH `0.4.0-alpha.2` 类型移除已不存在的旧候选字段（`agent.workspace.path`、`agent.workspacePath`、`session.cwd`、`agent.cwd`）；继续按显式 `workspace`、`workingDirectory.get(session)`、`session.header.cwd`、`workingDirectory.defaultDirectory`、进程 cwd 的顺序解析，并更新回归测试。
 - 清理 README/CONTRIBUTING 残留的旧 monorepo clone 路径、安装源链接与贡献入口，统一指向本仓库 `XiaoleC05/dsh-game-sim`。
+- 版本号说明：从 `0.11.1` 改为 `0.4.0-alpha.2` 是按 DSH 对齐的 SemVer 降级，Workbench 更新器不会将其视为升级；已有安装需手动选择新资产替换，替换前备份自定义配置和任务数据。
 
 ## 0.11.1 — 2026-12-18
 
