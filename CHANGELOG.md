@@ -2,13 +2,12 @@
 
 遵循 [Conventional Commits](https://www.conventionalcommits.org/) 与 [SemVer](https://semver.org/lang/zh-CN/)。`feat` → minor，`fix` → patch，`!` 或 `BREAKING CHANGE` → major。
 
-## 0.4.0-alpha.2 — 2026-12-26
+## 0.11.2 — 2026-12-26
 
-- 版本与发布的 DSH `0.4.0-alpha.2` 对齐：`package.json` 的 `version` 改为 `0.4.0-alpha.2`、`engines.dsh` 改为 `^0.4.0-alpha.2`；README、CONTRIBUTING、ROADMAP 同步当前版本与安装标签/资产名。
-- 适配 Cordis 关联服务键：客户端 `ctx.inject`、服务查找与测试桩的 `remote.models` 改为 `remote:models`；属性访问 `ctx.remote.models.catalog()` 保持不变。
-- `resolveWorkspace` 按 DSH `0.4.0-alpha.2` 类型移除已不存在的旧候选字段（`agent.workspace.path`、`agent.workspacePath`、`session.cwd`、`agent.cwd`）；继续按显式 `workspace`、`workingDirectory.get(session)`、`session.header.cwd`、`workingDirectory.defaultDirectory`、进程 cwd 的顺序解析，并更新回归测试。
-- 清理 README/CONTRIBUTING 残留的旧 monorepo clone 路径、安装源链接与贡献入口，统一指向本仓库 `XiaoleC05/dsh-game-sim`。
-- 版本号说明：从 `0.11.1` 改为 `0.4.0-alpha.2` 是按 DSH 对齐的 SemVer 降级，Workbench 更新器不会将其视为升级；已有安装需手动选择新资产替换，替换前备份自定义配置和任务数据。
+- 纠正误对齐 DSH 0.4.0-alpha.2 的改动：工作树恢复到 DSH 0.3.0-rc.5 基线的 rc.5 原实现，版本由误用的 0.4.0-alpha.2 回到 0.11.x 序列的 0.11.2（高于 0.11.1），`engines.dsh` 改为 `^0.3.0-rc.5`。
+- 客户端与宿主恢复 rc.5 服务写法：注入键为 `remote.models` 点号形式，`ctx.remote.models.catalog()` 属性访问不变，不再包含 alpha.2 的 `remote:models` 冒号迁移；`client.js` 与 `src/cascade/host.js` 回到 rc.5 实现。
+- `resolveWorkspace` 恢复 rc.5 原实现：显式 `workspace` 优先，并保留旧 agent/session 字段兜底与 `workingDirectory` 解析；相关宿主与客户端测试同步恢复。
+- README、CONTRIBUTING、ROADMAP 同步当前版本 0.11.2、DSH `0.3.0-rc.5` 基线与 `game-sim-v0.11.2` / `local-dsh-game-sim-0.11.2.tgz` 安装示例，移除 0.4.0-alpha.2 目标与 SemVer 降级说明。host manifest 测试期望更新为版本 0.11.2 与 `engines.dsh: ^0.3.0-rc.5`。
 
 ## 0.11.1 — 2026-12-18
 

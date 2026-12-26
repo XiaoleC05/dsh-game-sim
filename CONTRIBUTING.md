@@ -1,13 +1,13 @@
 # 贡献指南
 
-本仓库是 DSH 插件，纯 Node 22 ESM，无构建步骤、无外部服务依赖。
+本仓库是 DSH 插件，纯 Node 22 ESM，无构建步骤、无外部服务依赖。当前兼容基线为 DSH `0.3.0-rc.5`（`engines.dsh: ^0.3.0-rc.5`），需要 Node.js >= 22。
 
 ## 开发环境
 
 ```bash
 node --version          # 需要 >= 22
-git clone https://github.com/XiaoleC05/dsh-game-sim.git
-cd dsh-game-sim
+git clone https://github.com/XiaoleC05/dsh-workbench.git
+cd dsh-workbench/packages/game-sim
 npm test                # 218 项单元/集成/视图级测试
 npm run accept:cascade  # 20 项离线验收，不联网
 ```
