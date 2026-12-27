@@ -37,7 +37,7 @@ node bin/cascade.js panel --channel sim   # http://127.0.0.1:57510/panel/
 验证安装：
 
 ```bash
-npm test                         # 218 项单元/集成/视图级测试
+npm test                         # 220 项单元/集成/视图级测试
 npm run accept:cascade           # 20 项离线验收，不联网
 ```
 
@@ -83,7 +83,7 @@ Workbench 受管的 `game-sim` 可在工作台插件管理中检查更新：0.11
 - 模型由 `load` 的 engines 与 `ctx.remote.models.catalog()` 的 groups 按 `provider/model` 去重合并；原生引擎模型只取 catalog，外部引擎合并两边。
 - 提交前校验 2–4 个不重复模型、非空 prompt（≤12000 字）与分工 ≤16 行；`routes` 保持勾选顺序，只有分工附带 `prefer`。
 - 运行中可取消，取消时 abort 传给 RPC 的 signal；错误码映射中文；提交期间禁用重复提交；切换页签或离开页面会 abort。
-- 插件客户端根 `inject` 只声明 `['slots']`；`connection`、`remote`、`remote.models` 通过可选 `ctx.inject` 子作用域接入。缺少这些服务时协作页显示未连接提示，Cascade iframe 仍可用；manifest 的 `dsh.client.inject` 同步加载 connection 与 API remotes 客户端包。
+- 插件客户端根 `inject` 只声明 `['slots']`；`connection`、`remote`、`remote:models` 通过可选 `ctx.inject` 子作用域接入。缺少这些服务时协作页显示未连接提示，Cascade iframe 仍可用；manifest 的 `dsh.client.inject` 同步加载 connection 与 API remotes 客户端包。
 
 iframe 入口用 hash 定位控制台内部视图，面板原有八个视图、只读/共享与内部详情路由都保留，进入后仍可在 iframe 里切换。Workbench 激活时（`__DSH_WORKBENCH_ACTIVE__`）隐藏侧栏自入口，standalone 安装保留原入口。
 

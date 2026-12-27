@@ -244,14 +244,14 @@ window.__ModuleLoader__.load({
     function createRuntime(ctx) {
       const nav = createNav();
       const summaryState = { totalRuns: 0, busyRuns: 0, lastStatus: 'idle', updatedAt: new Date().toISOString() };
-      // connection/remote 的访问权限属于可选子作用域；根插件只有 slots 也不会丢失 iframe。
+      // connection、remote 与 remote:models 的访问权限属于可选子作用域；根插件只有 slots 也不会丢失 iframe。
       let access = ctx;
       const availabilityListeners = new Set();
       const notifyAvailability = () => {
         for (const listener of [...availabilityListeners]) { try { listener(); } catch (error) { void error; } }
       };
       const service = (name) => {
-        const source = (name === 'connection' || name === 'remote' || name === 'remote.models') ? access : ctx;
+        const source = (name === 'connection' || name === 'remote' || name === 'remote:models') ? access : ctx;
         try {
           if (source && typeof source.get === 'function') {
             const value = source.get(name);
@@ -679,10 +679,10 @@ window.__ModuleLoader__.load({
         if (slots === null || slots === undefined) return;
         if (typeof slots.inject !== 'function' || typeof slots.register !== 'function') return;
         const runtime = createRuntime(ctx);
-        // connection/remote.models 是可选能力：服务缺席时仍注册主面板与 iframe。
+        // connection、remote:models 是可选能力：服务缺席时仍注册主面板与 iframe。
         try {
           if (typeof ctx.inject === 'function') {
-            ctx.inject(['connection', 'remote', 'remote.models'], (scope) => {
+            ctx.inject(['connection', 'remote', 'remote:models'], (scope) => {
               runtime.attach(scope);
               return () => runtime.detach(scope);
             });

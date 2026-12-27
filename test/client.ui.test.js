@@ -234,10 +234,26 @@ function applyPlugin(plugin, { services = {}, summaryStore } = {}) {
   const slotState = createSlots();
   const provided = {};
   const pendingInjections = [];
-  const ready = (deps) => deps.every((name) => name === 'remote.models'
-    ? (services['remote.models'] !== undefined || Boolean(services.remote && services.remote.models))
+  const ready = (deps) => deps.every((name) => name === 'remote:models'
+    ? (services['remote:models'] !== undefined || Boolean(services.remote && services.remote.models))
     : services[name] !== undefined);
-  const scopeOf = () => ({ ...services, get(name) { return services[name]; } });
+  const scopeOf = () => {
+    const scope = {
+      ...services,
+      get(name) {
+        if (name === 'remote:models') return services['remote:models'] ?? (services.remote && services.remote.models);
+        if (name === 'remote') return scope.remote;
+        return services[name];
+      },
+    };
+    // 模拟 Cordis 的关联解析：scope.remote.models 来自独立注册的 remote:models 服务。
+    if (services.remote) {
+      scope.remote = services['remote:models'] !== undefined
+        ? Object.create(services.remote, { models: { get: () => services['remote:models'], enumerable: true } })
+        : services.remote;
+    }
+    return scope;
+  };
   const ctx = {
     slots: slotState.slots,
     get(name) { return services[name]; },
@@ -464,6 +480,8 @@ test('client UI: connection 服务迟到时从降级提示切到协作表单并�
   services.remote = env.remote;
   const entry = app.pendingInjections.find((item) => item.deps.includes('connection'));
   assert.ok(entry, '应登记可选的 connection/remote 子作用域');
+  assert.ok(entry.deps.includes('remote:models'), 'remote 模型目录应使用冒号关联键');
+  assert.equal(entry.deps.includes('remote.models'), false, '不应继续注入旧点号关联键');
   assert.equal(entry.active, false);
   entry.active = true;
   const cleanup = entry.callback(app.scopeOf());
@@ -476,6 +494,25 @@ test('client UI: connection 服务迟到时从降级提示切到协作表单并�
   assert.ok(findOne(runtime.tree, (node) => node.tag === 'select' && node.props['aria-label'] === '目标会话'));
   assert.ok(checkbox(runtime.tree, SONNET));
   runtime.unmount();
+});
+
+test('client UI: 0.4 冒号关联服务 remote:models 就绪时注入并拉取目录，旧点号键不再满足注入', async () => {
+  const runtime = createMiniReact();
+  const { plugin } = await loadPlugin(runtime.React);
+  const env = makeEnv();
+  const services = { connection: env.connection, remote: {}, 'remote:models': env.remote.models };
+  const app = applyPlugin(plugin, { services });
+  const entry = app.pendingInjections.find((item) => item.deps.includes('connection'));
+  assert.ok(entry, '应登记可选的 connection/remote:models 子作用域');
+  assert.equal(entry.active, true, '冒号关联服务就绪时应激活注入');
+  await mount(plugin, app, runtime);
+  assert.equal(env.catalogCalls.length, 1, '应从独立注册的 remote:models 服务拉取模型目录');
+  assert.ok(checkbox(runtime.tree, SONNET));
+  runtime.unmount();
+
+  const stale = applyPlugin(plugin, { services: { connection: env.connection, remote: {}, 'remote.models': env.remote.models } });
+  assert.equal(stale.ready(['connection', 'remote', 'remote:models']), false, '旧点号键不得再满足 remote:models 注入');
+  assert.equal(stale.pendingInjections.find((item) => item.deps.includes('connection')).active, false);
 });
 
 test('client UI: RPC 错误码映射中文并恢复可重试状态', async () => {
