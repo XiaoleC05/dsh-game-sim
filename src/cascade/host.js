@@ -101,9 +101,10 @@ function loggerOf(ctx) {
 }
 
 /**
- * 解析落盘工作区：显式配置 workspace 优先；会话调用优先 DSH workingDirectory.get(session)，
- * 再取 session.header.cwd；面板没有会话时用 workingDirectory.defaultDirectory。
- * 保留旧 agent 字段兜底，最后才回退进程 cwd。
+ * 解析落盘工作区：显式配置 workspace 优先；会话调用优先 DSH workingDirectory.get(session)（会话目录投影，
+ * 未记录时回退 defaultDirectory），再取 session.header.cwd；面板没有会话时用 workingDirectory.defaultDirectory，
+ * 最后才回退进程 cwd。DSH 0.4.0 起 Agent 不再声明 workspace/workspacePath/cwd，Workspace 也不再提供 path，
+ * 因此不再读取这些旧字段，会话目录只认 workingDirectory 服务与 session.header.cwd。
  * @param {object|null} agent 宿主 Agent（可为 null）
  * @param {{ workspace?: string }} [config] 插件配置
  * @param {{ get?: (session: object) => string, defaultDirectory?: string }|null} [workingDirectory] DSH workingDirectory 服务
@@ -117,15 +118,11 @@ export function resolveWorkspace(agent, config = {}, workingDirectory = null) {
       const value = workingDirectory.get(session);
       if (typeof value === 'string' && value.trim().length > 0) return value;
     } catch {
-      // 服务读失败时继续用会话字段兜底
+      // 服务读失败时继续用 session.header.cwd 兜底
     }
   }
   const candidates = [
-    agent?.workspace?.path,
-    agent?.workspacePath,
     session?.header?.cwd,
-    session?.cwd,
-    agent?.cwd,
     typeof workingDirectory?.defaultDirectory === 'string' ? workingDirectory.defaultDirectory : undefined,
     typeof process !== 'undefined' ? process.cwd() : '.',
   ];
