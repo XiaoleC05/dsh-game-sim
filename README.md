@@ -37,7 +37,7 @@ node bin/cascade.js panel --channel sim   # http://127.0.0.1:57510/panel/
 验证安装：
 
 ```bash
-npm test                         # 220 项单元/集成/视图级测试
+npm test                         # 221 项单元/集成/视图级测试
 npm run accept:cascade           # 20 项离线验收，不联网
 ```
 

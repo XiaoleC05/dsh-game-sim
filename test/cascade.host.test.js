@@ -312,14 +312,33 @@ test('host: 没有 webServer 时不抛错（面板缺席也能用命令）', asy
 });
 
 test('host: 工作区解析优先显式配置，再取 workingDirectory 与会话 cwd', () => {
-  assert.equal(resolveWorkspace({ workspacePath: 'D:/a', session: { header: { cwd: 'D:/h' } } }, { workspace: 'D:/b' }), 'D:/b');
-  assert.equal(resolveWorkspace({}, { workspace: 'D:/b' }), 'D:/b');
-  assert.equal(resolveWorkspace({ session: { header: { cwd: 'D:/h' } } }, { workspace: '' }), 'D:/h');
+  const legacy = { workspace: { path: 'D:/removed-workspace' }, workspacePath: 'D:/removed-agent-path', cwd: 'D:/removed-agent-cwd' };
   const session = { header: { cwd: 'D:/h' } };
   const workingDirectory = { get: (value) => (value === session ? 'D:/w' : undefined), defaultDirectory: 'D:/default' };
-  assert.equal(resolveWorkspace({ session }, { workspace: '' }, workingDirectory), 'D:/w');
+  assert.equal(resolveWorkspace({ ...legacy, session }, { workspace: 'D:/b' }, workingDirectory), 'D:/b', '显式 workspace 最优先');
+  assert.equal(resolveWorkspace({}, { workspace: 'D:/b' }), 'D:/b');
+  assert.equal(resolveWorkspace({ session }, { workspace: '' }), 'D:/h');
+  assert.equal(resolveWorkspace({ session }, { workspace: '' }, workingDirectory), 'D:/w', 'workingDirectory.get(session) 优先于 session.header.cwd');
+  assert.equal(resolveWorkspace({ session: { header: {} } }, { workspace: '' }, workingDirectory), 'D:/default', '无会话目录记录时回退 defaultDirectory');
   assert.equal(resolveWorkspace(null, { workspace: '' }, workingDirectory), 'D:/default');
   assert.equal(resolveWorkspace(null, {}).length > 0, true);
+});
+
+test('host: DSH 0.4 已移除的 Agent/Workspace 字段不再参与工作区解析', () => {
+  const removed = {
+    workspace: { path: 'D:/removed-workspace' },
+    workspacePath: 'D:/removed-agent-path',
+    cwd: 'D:/removed-agent-cwd',
+    session: { header: {}, cwd: 'D:/removed-session-cwd' },
+  };
+  assert.equal(resolveWorkspace(removed, { workspace: '' }), process.cwd(), '仅带已移除字段时应回退进程 cwd');
+  const workingDirectory = { get: () => undefined, defaultDirectory: 'D:/default' };
+  assert.equal(resolveWorkspace(removed, { workspace: '' }, workingDirectory), 'D:/default', '已移除字段不得压过 defaultDirectory');
+  const session = { header: { cwd: 'D:/h' } };
+  const withSession = { get: (value) => (value === session ? 'D:/w' : undefined), defaultDirectory: 'D:/default' };
+  assert.equal(resolveWorkspace({ ...removed, session }, { workspace: '' }, withSession), 'D:/w', 'workingDirectory.get(session) 优先于 header.cwd 与已移除字段');
+  assert.equal(resolveWorkspace({ ...removed, session }, { workspace: '' }), 'D:/h', 'header.cwd 仍是权威回退，且优先于已移除字段');
+  assert.ok(resolveWorkspace(removed, { workspace: '' }, null).length > 0);
 });
 
 test('host: 命令按会话工作区落盘，面板存储根使用默认工作区且相对 storageRoot 基于工作区', async () => {

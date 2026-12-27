@@ -24,7 +24,7 @@
 | `requireAuth` | boolean | `false` | `true` 时必须带有效令牌，拒绝 `x-cascade-user` 自报身份 |
 | `verifyToken` | function | 无 | 直接给令牌校验函数 `(token) => { userId, name } \| null`。只能由 JS 配置提供，YAML 写不了 |
 
-显式 `workspace` 覆盖会话工作区，命令、工具与面板统一使用该目录。省略或留空时：会话命令/工具/评测依次取 DSH `workingDirectory.get(session)`、`session.header.cwd` 和旧版 agent 字段；面板没有会话，使用 `workingDirectory.defaultDirectory`，没有该服务时退回进程 cwd。
+显式 `workspace` 覆盖会话工作区，命令、工具与面板统一使用该目录。省略或留空时：会话命令/工具/评测依次取 DSH `workingDirectory.get(session)`（会话目录投影，未记录时回退 `defaultDirectory`）和 `session.header.cwd`；面板没有会话，使用 `workingDirectory.defaultDirectory`，没有该服务时退回进程 cwd。DSH 0.4.0 起 Agent 不再声明 `workspace`、`workspacePath`、`cwd`，Workspace 不再提供 `path`；会话目录以 `workingDirectory` 服务（基于会话目录投影，原始目录来自 `session.header.cwd`）为准，本插件不再读取这些旧字段。
 
 宿主若提供 `auth` 或 `session` 服务（`verifyToken` / `verify` / `resolveToken`，或服务本身是函数），插件会自动注册为校验器。注册成功后自报身份头即失效。
 
