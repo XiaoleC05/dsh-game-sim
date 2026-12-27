@@ -14,6 +14,14 @@ test('client.js 是纯浏览器壳：零 node:*、零 src/ 依赖、零 @deepsee
   assert.doesNotMatch(source, /require\(['"]@deepseek-ai/);
 });
 
+test('client.js 使用 0.4 冒号关联服务键 remote:models，不再保留旧点号键', async () => {
+  const source = await read('client.js');
+  assert.match(source, /ctx\.inject\(\['connection', 'remote', 'remote:models'\]/, '可选注入必须使用 remote:models');
+  assert.match(source, /name === 'remote:models'/, '作用域查找必须使用 remote:models');
+  assert.equal(source.includes("'remote.models'"), false, '旧点号关联键已移除');
+  assert.match(source, /remote\.models/, '属性访问仍保持点号 remote.models');
+});
+
 test('client.js 挂到右侧栏单个页签并通过动态地址连面板', async () => {
   const source = await read('client.js');
   assert.match(source, /sidebar\.panellist/, '图标槽必须是 sidebar.panellist');
