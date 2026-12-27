@@ -2,6 +2,13 @@
 
 遵循 [Conventional Commits](https://www.conventionalcommits.org/) 与 [SemVer](https://semver.org/lang/zh-CN/)。`feat` → minor，`fix` → patch，`!` 或 `BREAKING CHANGE` → major。
 
+## 0.12.0 — 2026-12-28
+
+- **支持范围**：`engines.dsh` 从 `^0.3.0-rc.5` 升级到 `^0.4.0-rc.1`，插件版本升至 `0.12.0`（高于 0.11.2）；仍在使用 DSH 0.3.x 的请留在 `0.11.2`。
+- **Cordis 关联服务键**：客户端可选子作用域注入与查找由 `remote.models` 改为 `remote:models`，属性访问 `ctx.remote.models.catalog()` 保持不变（#39）。
+- **工作区解析**：`resolveWorkspace` 移除 DSH 0.4.0 已不存在的 `agent.workspace.path`、`agent.workspacePath`、`session.cwd`、`agent.cwd` 兜底，保留显式 `workspace` → `workingDirectory.get(session)` → `session.header.cwd` → `workingDirectory.defaultDirectory` → 进程 cwd 的解析顺序，并补充旧字段不再生效的回归测试（#41）。
+- **文档与验证**：README、CONTRIBUTING、ROADMAP 同步当前版本 `0.12.0`、DSH `0.4.0-rc.1` 基线与 `game-sim-v0.12.0` / `local-dsh-game-sim-0.12.0.tgz` 安装示例，清理旧 monorepo 克隆与贡献入口；host manifest 测试期望更新为 `0.12.0` 与 `^0.4.0-rc.1`。在安装的 DSH 0.4.0-rc.1 运行时上以真实 cordis + dsh-host-webserver 验证宿主路由与引导接口、命令/工具注册、会话工作区落盘及客户端 `remote:models` 注入；未创建 tag/Release/tgz。
+
 ## 0.11.2 — 2026-12-26
 
 - 纠正误对齐 DSH 0.4.0-alpha.2 的改动：工作树恢复到 DSH 0.3.0-rc.5 基线的 rc.5 原实现，版本由误用的 0.4.0-alpha.2 回到 0.11.x 序列的 0.11.2（高于 0.11.1），`engines.dsh` 改为 `^0.3.0-rc.5`。
