@@ -1,66 +1,94 @@
-/** Replace browser title bubbles with the DSH-style native tooltip for this panel's DOM. */
-const CSS = `
-.cascade-title-tip { display: inline-flex; align-items: safe center; gap: 8px; position: fixed; z-index: 1100; width: max-content; box-sizing: border-box; max-width: min(50vw, calc(100vw - 24px)); max-height: calc(100vh - 24px); overflow: auto; padding: 3px 7px; border-radius: var(--dsw-radius-sm, 6px); background: var(--dsw-alias-tooltip-bg, #1f2328); color: var(--dsw-alias-tooltip-label, #ffffff); font-size: 13px; line-height: 20px; white-space: pre-line; overflow-wrap: break-word; pointer-events: none; text-align: left; }
-.cascade-title-tip[data-side='top'] { transform: translate(-50%, -100%); }
-.cascade-title-tip[data-side='bottom'] { transform: translateX(-50%); }
-.cascade-title-tip[data-side='left'] { transform: translate(-100%, -50%); }
-.cascade-title-tip[data-side='right'] { transform: translateY(-50%); }
-`
-
-/** Install one delegated hover listener so all titled panel nodes get the native-style bubble. */
+/** One body-level tooltip for HTML, SVG, focus and touch triggers. */
 export function installTitleTooltips() {
-  if (typeof document === 'undefined' || !document.body || document.body.dataset.cascadeTitleTips === '1') return;
+  if (!document.body || document.body.dataset.cascadeTitleTips === '1') return;
   document.body.dataset.cascadeTitleTips = '1';
-  const style = document.createElement('style');
-  style.dataset.cascadeTitleTipStyle = '1';
-  style.textContent = CSS;
-  document.head.appendChild(style);
   const bubble = document.createElement('span');
   bubble.className = 'cascade-title-tip';
+  bubble.id = 'cascade-title-tip';
   bubble.setAttribute('role', 'tooltip');
-  bubble.style.visibility = 'hidden';
-  bubble.style.left = '0'; bubble.style.top = '0';
   bubble.hidden = true;
-  document.body.appendChild(bubble);
-  let active = null; let timer = 0;
-  const hide = () => {
-    if (timer) { clearTimeout(timer); timer = 0; }
-    if (active) { const el = active.el; const text = active.text; if (el.isConnected && !el.hasAttribute('title')) el.setAttribute('title', text); active = null; }
-    bubble.hidden = true; bubble.style.visibility = 'hidden';
-  };
-  const place = (el) => {
-    const anchor = el.getBoundingClientRect(); const width = bubble.offsetWidth; const height = bubble.offsetHeight;
-    const vw = window.innerWidth; const vh = window.innerHeight; const margin = 12;
-    let side = 'top'; let top = anchor.top - 8 - height;
-    if (top < margin) { side = 'bottom'; top = anchor.bottom + 8; }
-    let center = (anchor.left + anchor.right) / 2;
-    center = Math.max(margin + width / 2, Math.min(center, vw - margin - width / 2));
-    bubble.dataset.side = side;
-    bubble.style.left = side === 'top' ? center + 'px' : center + 'px';
-    bubble.style.top = side === 'top' ? (top + height) + 'px' : top + 'px';
-    bubble.style.visibility = 'visible'; bubble.hidden = false;
-  };
-  const show = () => {
-    if (!active) return; bubble.textContent = active.text; bubble.hidden = false; place(active.el);
-  };
-  const pick = (target) => target && target.closest ? target.closest('[title]') : null;
-  document.addEventListener('pointerover', (event) => {
-    const el = pick(event.target);
-    if (!el || el === active?.el) return;
-    const text = el.getAttribute('title');
-    if (!text) return;
+  document.body.append(bubble);
+
+  let active = null;
+  let timer;
+  let leaveTimer;
+  function hide() {
+    clearTimeout(timer);
+    clearTimeout(leaveTimer);
+    if (active) {
+      if (active.aria) active.node.setAttribute('aria-describedby', active.aria);
+      else active.node.removeAttribute('aria-describedby');
+      active = null;
+    }
+    bubble.hidden = true;
+  }
+  function pick(target) {
+    return target?.closest?.('[data-tooltip], [title]');
+  }
+  function place(node) {
+    const { left, right, top, bottom } = node.getBoundingClientRect();
+    const { width, height } = bubble.getBoundingClientRect();
+    const margin = 12;
+    const x = (left + right - width) / 2;
+    const above = top - margin - height;
+    const below = bottom + margin;
+    const y = above >= margin ? above : below + height <= innerHeight - margin ? below : above;
+    bubble.style.left = Math.max(margin, Math.min(x, innerWidth - width - margin)) + 'px';
+    bubble.style.top = Math.max(margin, Math.min(y, innerHeight - height - margin)) + 'px';
+  }
+  function scheduleHide() {
+    clearTimeout(leaveTimer);
+    leaveTimer = setTimeout(hide, 150);
+  }
+  function show(node, delay = 0) {
+    if (!node) return;
+    if (active?.node === node) { clearTimeout(leaveTimer); return; }
+    const label = node.getAttribute('data-tooltip') ?? node.getAttribute('title');
+    if (!label) return;
     hide();
-    el.removeAttribute('title');
-    active = { el, text };
-    timer = setTimeout(show, 250);
+    if (node.hasAttribute('title')) {
+      node.setAttribute('data-tooltip', label);
+      node.removeAttribute('title');
+    }
+    const aria = node.getAttribute('aria-describedby');
+    active = { node, aria };
+    timer = setTimeout(() => {
+      if (!node.isConnected) return hide();
+      bubble.textContent = label;
+      bubble.hidden = false;
+      node.setAttribute('aria-describedby', [aria, bubble.id].filter(Boolean).join(' '));
+      place(node);
+    }, delay);
+  }
+
+  document.addEventListener('pointerover', (event) => {
+    if (event.pointerType !== 'touch' && matchMedia('(any-hover: hover)').matches) show(pick(event.target), 250);
   });
   document.addEventListener('pointerout', (event) => {
-    if (!active) return;
-    if (event.relatedTarget && active.el.contains(event.relatedTarget)) return;
-    hide();
+    if (active?.node.contains(event.target) && !active.node.contains(event.relatedTarget) && !bubble.contains(event.relatedTarget)) scheduleHide();
   });
-  document.addEventListener('pointerdown', hide, true);
+  bubble.addEventListener('pointerenter', () => clearTimeout(leaveTimer));
+  bubble.addEventListener('pointerleave', (event) => { if (!active?.node.contains(event.relatedTarget)) scheduleHide(); });
+  document.addEventListener('focusin', (event) => {
+    if (event.target.matches?.(':focus-visible')) show(pick(event.target));
+  });
+  document.addEventListener('focusout', (event) => {
+    if (active?.node.contains(event.target)) hide();
+  });
+  document.addEventListener('pointerdown', (event) => {
+    if (bubble.contains(event.target)) return;
+    const anchor = pick(event.target);
+    if (event.pointerType === 'touch' && anchor && active?.node !== anchor) show(anchor);
+    else hide();
+  }, true);
   document.addEventListener('keydown', (event) => { if (event.key === 'Escape') hide(); }, true);
-  window.addEventListener('scroll', hide, true);
+  window.addEventListener('scroll', (event) => {
+    if (bubble.contains(event.target)) return;
+    if (active?.node.matches(':focus-visible')) {
+      if (!bubble.hidden) place(active.node);
+    } else hide();
+  }, true);
   window.addEventListener('resize', hide);
+  window.addEventListener('hashchange', hide);
+  window.addEventListener('cascade:dismiss-overlays', hide);
 }

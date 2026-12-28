@@ -1,3 +1,4 @@
+import { panelError } from '../dom.js';
 /**
  * 空间与共享名单管理：只对所有者出现。
  * 改公共会扩大可见范围，提交前必须把影响说清楚；后端仍独立鉴权。
@@ -81,14 +82,14 @@ export function sharingCard(ctx, task, onChanged) {
     statusRegion.replaceChildren(loading('正在保存可见性…'));
     try {
       const result = await ctx.patch('/tasks/' + encodeURIComponent(taskId), { space, sharedWith: shared });
-      if (!result.ok) throw new Error(result.message ?? '保存失败');
+      if (!result.ok) throw new Error('保存失败');
       dirty = false;
       statusRegion.replaceChildren(el('p', { class: 'hint', text: '已保存。空间：' + (space === 'public' ? '公共' : '私有') + '，共享 ' + shared.length + ' 人。' }));
       ctx.notice('可见性已更新', 'ok');
       onChanged?.();
     } catch (error) {
       saveBtn.disabled = false;
-      statusRegion.replaceChildren(errorBox(error.message, () => save()));
+      statusRegion.replaceChildren(errorBox(panelError(error), () => save()));
     }
   }
 

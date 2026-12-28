@@ -129,7 +129,7 @@ export function button(label, onClick, props = {}) {
 }
 
 export function badge(label, kind = '', title = '') {
-  return el('span', { class: 'badge' + (kind ? ' badge-' + kind : ''), title: title || null, text: label });
+  return el('span', { class: 'badge' + (kind ? ' badge-' + kind : ''), 'data-tooltip': title || null, tabindex: title ? 0 : null, text: label });
 }
 
 /** 状态徽章：文字永远在，颜色只是辅助。 */
@@ -246,16 +246,25 @@ export function emptyState(title, hint, ...actions) {
   );
 }
 
+export function panelError(error, fallback = '操作失败，请重试') {
+  const message = error?.name === 'ApiError' ? error.message : fallback;
+  return String(message).replace(/[。\s]+$/u, '');
+}
+
 export function errorBox(message, onRetry) {
   return el(
     'div',
     { class: 'banner banner-bad', role: 'alert' },
-    el('p', { class: 'banner-text' }, el('strong', { text: '请求失败：' }), String(message ?? '未知错误')),
+    el('p', { class: 'banner-text', text: String(message ?? '操作失败，请重试').replace(/[。\s]+$/u, '') }),
     onRetry ? button('重试', onRetry) : null,
   );
 }
 
-export function loading(label = '正在加载…') {
+export function loading(label = '正在加载', type = 'status') {
+  if (type === 'page') return el('div', { class: 'panel-loading', role: 'status', 'aria-label': label },
+    el('span', { class: 'panel-spinner', 'aria-hidden': 'true' }));
+  if (type === 'list') return el('div', { class: 'panel-skeleton', role: 'status', 'aria-label': label },
+    [1, 2, 3].map(() => el('span', { 'aria-hidden': 'true' })));
   return el('p', { class: 'hint', role: 'status', text: label });
 }
 
@@ -342,23 +351,18 @@ export function freshnessStamp(label = '数据更新于') {
   };
 }
 
-/**
- * 把 HTTP 状态翻译成原因与建议动作。底层 message 保留，便于排查。
- * @returns {string}
- */
-export function explainHttp(status, message = '', requestId = '') {
-  const map = {
-    400: ['请求参数不合法', '检查表单必填项与取值范围后重试。'],
-    401: ['需要有效身份', '本实例已开启鉴权：带上有效令牌再试，自报身份头不再被接受。'],
-    403: ['无权访问或操作', '确认你是任务所有者；只读访问可让所有者把任务改成公共，或把你加进共享名单。'],
-    404: ['任务或轨迹不存在', '它可能已被删除，或轨迹编号写错了。回历史列表重新选。'],
-    409: ['状态冲突', '该任务正在跑或已有评测在跑：先中止或等它结束再操作。'],
-    503: ['依赖服务不可用', '评测或宿主服务暂时不可用，稍后重试。'],
-  };
-  const hit = map[Number(status)];
-  const tail = requestId ? '（请求标识 ' + requestId + '）' : '';
-  if (!hit) return (message || 'HTTP ' + status) + tail;
-  return hit[0] + '（' + status + '）：' + hit[1] + (message ? ' 服务端说：' + message : '') + tail;
+const HTTP_MESSAGES = {
+  400: '请检查表单内容后重试',
+  401: '请重新登录后重试',
+  403: '无权访问或操作，请联系任务所有者',
+  404: '任务或轨迹已不可用，请从历史列表重新选择',
+  409: '当前任务或评测正在运行，请等它结束后再试',
+  429: '请求过于频繁，请稍后重试',
+  503: '服务暂不可用，请稍后重试',
+};
+
+export function explainHttp(status) {
+  return HTTP_MESSAGES[Number(status)] ?? '无法读取数据，请稍后重试';
 }
 
 /** 防抖：搜索与筛选用，避免每敲一个字就打一次接口。 */
@@ -407,14 +411,20 @@ export function confirmDialog(spec) {
       return;
     }
     errorLine.textContent = '';
+    if (dialog.open) dialog.close();
     spec.onConfirm?.();
   }, { variant: 'btn-danger', disabled: true });
   input.addEventListener('input', () => {
     confirmBtn.disabled = input.value.trim() !== phrase;
     if (confirmBtn.disabled) errorLine.textContent = '';
   });
-  return el(
-    'div',
+  const cancel = () => {
+    if (dialog.open) dialog.close();
+    spec.onCancel?.();
+  };
+  const cancelBtn = button('取消', cancel, { variant: 'btn-small', autofocus: true });
+  const dialog = el(
+    'dialog',
     { class: 'confirm-box', role: 'alertdialog', 'aria-label': spec.title },
     el('p', { class: 'confirm-title', text: spec.title }),
     el('p', { class: 'confirm-impact', text: spec.impact }),
@@ -425,9 +435,20 @@ export function confirmDialog(spec) {
       'div',
       { class: 'row tight' },
       confirmBtn,
-      button('取消', () => spec.onCancel?.(), { variant: 'btn-small' }),
+      cancelBtn,
     ),
   );
+  dialog.addEventListener('cancel', (event) => { event.preventDefault(); cancel(); });
+  let outside = false;
+  const isOutside = (event) => {
+    if (event.target !== dialog) return false;
+    const bounds = dialog.getBoundingClientRect();
+    return event.clientX < bounds.left || event.clientX > bounds.right ||
+      event.clientY < bounds.top || event.clientY > bounds.bottom;
+  };
+  dialog.addEventListener('pointerdown', (event) => { outside = isOutside(event); });
+  dialog.addEventListener('click', (event) => { if (outside && isOutside(event)) cancel(); outside = false; });
+  return dialog;
 }
 
 /** 颜色语义图例：状态永远以文字出现，颜色只是辅助。 */

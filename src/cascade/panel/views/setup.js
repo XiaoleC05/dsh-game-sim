@@ -1,3 +1,4 @@
+import { panelError } from '../dom.js';
 /**
  * 新建任务：场景 → 技能 → 队列 → 空间与 Token 警戒线。
  * 场景只提供默认值；技能覆盖只写进本任务副本，预设原文不动。
@@ -42,7 +43,7 @@ export async function render(ctx) {
     bootstrap = await ctx.getBootstrap();
   } catch (error) {
     return {
-      node: card('新建任务', {}, errorBox(error.message, () => ctx.navigate('setup'))),
+      node: card('新建任务', {}, errorBox(panelError(error), () => ctx.navigate('setup'))),
     };
   }
 
@@ -508,12 +509,12 @@ export async function render(ctx) {
         };
       }
       const result = await ctx.post('/tasks', payload);
-      if (!result.ok) throw new Error(result.message ?? '创建失败');
+      if (!result.ok) throw new Error('创建失败');
       ctx.notice('任务已创建：' + (result.task?.title ?? ''), 'ok');
       ctx.setContext({ taskId: result.task.id, roundId: '', nodeId: '' });
       ctx.navigate('live/' + encodeURIComponent(result.task.id));
     } catch (error) {
-      verdictRegion.replaceChildren(errorBox(error.message, () => submit()));
+      verdictRegion.replaceChildren(errorBox(panelError(error), () => submit()));
       submitBtn.disabled = false;
       submitBtn.textContent = '创建任务';
     }

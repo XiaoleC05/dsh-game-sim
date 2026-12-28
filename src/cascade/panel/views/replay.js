@@ -1,3 +1,4 @@
+import { panelError } from '../dom.js';
 /**
  * 回放：按 timeline 顺序点亮节点，重放状态机；不重新请求任何模型。
  * 同时提供 Markdown 报告下载。
@@ -154,9 +155,9 @@ export async function render(ctx) {
   try {
     detail = await ctx.get('/tasks/' + encodeURIComponent(taskId));
   } catch (error) {
-    return { node: errorBox(error.message, () => ctx.navigate('replay/' + encodeURIComponent(taskId))) };
+    return { node: errorBox(panelError(error), () => ctx.navigate('replay/' + encodeURIComponent(taskId))) };
   }
-  if (!detail.ok) return { node: errorBox(detail.message ?? '任务读取失败') };
+  if (!detail.ok) return { node: errorBox('无法读取数据，请重试') };
 
   const task = detail.task ?? {};
   const rounds = Array.isArray(detail.rounds) ? detail.rounds : [];
@@ -272,13 +273,13 @@ export async function render(ctx) {
       const payload = await ctx.get(
         '/tasks/' + encodeURIComponent(taskId) + '/rounds/' + encodeURIComponent(roundId) + '/report',
       );
-      if (!payload.ok) throw new Error(payload.message ?? '报告生成失败');
+      if (!payload.ok) throw new Error('报告生成失败');
       downloadText(payload.filename ?? roundId + '.md', payload.markdown ?? '');
       reportRegion.replaceChildren(
         el('p', { class: 'hint', text: '已下载：' + (payload.filename ?? roundId + '.md') + '（' + String(payload.markdown ?? '').length + ' 字符）' }),
       );
     } catch (error) {
-      reportRegion.replaceChildren(errorBox(error.message, () => downloadReport()));
+      reportRegion.replaceChildren(errorBox(panelError(error), () => downloadReport()));
     }
   }
 
@@ -290,7 +291,7 @@ export async function render(ctx) {
       const payload = await ctx.get(
         '/tasks/' + encodeURIComponent(taskId) + '/rounds/' + encodeURIComponent(roundId) + '/replay',
       );
-      if (!payload.ok) throw new Error(payload.message ?? '回放缓存读取失败');
+      if (!payload.ok) throw new Error('回放缓存读取失败');
       const rows = Array.isArray(payload.replay) ? payload.replay : [];
       if (rows.length === 0) {
         replayDataRegion.replaceChildren(el('p', { class: 'hint', text: '这条轨迹没有回放记录：节点未执行，或缓存文件缺失。' }));
@@ -298,7 +299,7 @@ export async function render(ctx) {
       }
       replayDataRegion.replaceChildren(...rows.map(replayEntry));
     } catch (error) {
-      replayDataRegion.replaceChildren(errorBox(error.message, () => loadReplayData()));
+      replayDataRegion.replaceChildren(errorBox(panelError(error), () => loadReplayData()));
     }
   }
 

@@ -2,7 +2,7 @@
  * 控制台入口：hash 路由、接口封装、视图挂载。
  * 页面跑在同源 /cascade/panel/，接口一律相对路径 ./../api，不假设站点根。
  */
-import { clear, el, errorBox, explainHttp, loading } from './dom.js';
+import { clear, el, errorBox, explainHttp, loading, panelError } from './dom.js';
 import * as setupView from './views/setup.js';
 import * as historyView from './views/history.js';
 import * as liveView from './views/live.js';
@@ -11,6 +11,7 @@ import * as diffView from './views/diff.js';
 import * as metricsView from './views/metrics.js';
 import * as replayView from './views/replay.js';
 import * as evalView from './views/eval.js';
+import { installPanelBridge } from './theme.js';
 import { installTitleTooltips } from './tooltip.js';
 
 const API_BASE = './../api';
@@ -69,8 +70,8 @@ async function request(path, options = {}) {
       credentials: 'same-origin',
       cache: 'no-store',
     });
-  } catch (error) {
-    throw new ApiError('连不上服务端：' + url + '（' + (error?.message ?? '网络不可用') + '）');
+  } catch {
+    throw new ApiError('无法连接控制台，请重试');
   }
   let payload = null;
   try {
@@ -81,11 +82,11 @@ async function request(path, options = {}) {
   if (!response.ok) {
     // 把状态码翻译成原因与建议动作，所有视图共用一份，不必各自解释。
     throw new ApiError(
-      explainHttp(response.status, payload?.message ?? '', payload?.requestId ?? response.headers.get('x-request-id') ?? ''),
+      explainHttp(response.status),
       response.status,
     );
   }
-  if (!payload) throw new ApiError('服务端返回的不是 JSON：' + path);
+  if (!payload) throw new ApiError('无法读取控制台数据，请重试');
   return payload;
 }
 
@@ -96,7 +97,7 @@ function getBootstrap(force = false) {
   if (!bootstrapPromise) {
     bootstrapPromise = request('/bootstrap')
       .then((payload) => {
-        if (!payload.ok) throw new ApiError(payload.message ?? 'bootstrap 失败');
+        if (!payload.ok) throw new ApiError('无法读取控制台设置，请重试');
         return payload;
       })
       .catch((error) => {
@@ -180,26 +181,20 @@ function markNav(name) {
   }
 }
 
-let noticeTimer = null;
+let notifyHost = () => false;
 
 function notice(text, kind = '') {
   const box = document.getElementById('global-notice');
   if (!box) return;
-  if (!text) {
+  const copy = String(text ?? '').replace(/[。\s]+$/u, '');
+  if (!copy || (kind && notifyHost(copy, kind === 'ok'))) {
     box.hidden = true;
     box.textContent = '';
     return;
   }
   box.hidden = false;
-  box.textContent = String(text);
+  box.textContent = copy;
   box.dataset.kind = kind;
-  if (noticeTimer) clearTimeout(noticeTimer);
-  if (kind !== 'bad') {
-    noticeTimer = setTimeout(() => {
-      box.hidden = true;
-      box.textContent = '';
-    }, 6000);
-  }
 }
 
 function contextFor(route) {
@@ -243,7 +238,7 @@ async function renderRoute() {
   }
   cleanup = null;
   clear(root);
-  root.append(loading('正在加载…'));
+  root.append(hash.name === 'history' ? loading('正在读取任务列表', 'list') : loading('正在加载', 'page'));
 
   const token = ++renderToken;
   const view = VIEWS[hash.name];
@@ -262,7 +257,7 @@ async function renderRoute() {
     if (token !== renderToken) return;
     clear(root);
     root.append(
-      errorBox(error?.message ?? String(error), () => {
+      errorBox(panelError(error), () => {
         if (error instanceof ApiError && error.status === 404) navigate('history');
         else renderRoute();
       }),
@@ -273,6 +268,8 @@ async function renderRoute() {
 export async function boot() {
   const root = document.getElementById('cascade-app');
   if (!root) return;
+  notifyHost = installPanelBridge();
+  installTitleTooltips();
   restoreContext();
   applyNavContext();
 
@@ -285,7 +282,7 @@ export async function boot() {
           .join(' · ');
       }
     })
-    .catch((error) => notice(error?.message ?? 'bootstrap 拉取失败，部分页面的下拉项可能为空。', 'bad'));
+    .catch(() => { /* Views own the load error and its retry. */ });
 
   const needsDefault = !location.hash || location.hash === '#' || location.hash === '#/';
   if (needsDefault) {
@@ -316,6 +313,6 @@ if (hasDom) {
     const box = document.getElementById('cascade-app');
     if (!box) return;
     box.textContent = '';
-    box.append(errorBox(error?.message ?? String(error), () => location.reload()));
+    box.append(errorBox(panelError(error), () => location.reload()));
   });
 }

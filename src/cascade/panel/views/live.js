@@ -1,3 +1,4 @@
+import { panelError } from '../dom.js';
 /**
  * 运行看板：流水线图 + KPI + SSE 事件流。
  * 事件流断开后可以带 ?after=<最后 seq> 续接；刷新页面按 hash 里的 roundId 恢复。
@@ -28,7 +29,7 @@ function describeEvent(row) {
         msText(payload.latencyMs)
       );
     case 'node.failed':
-      return payload.nodeId + ' 失败：' + (payload.failure?.message ?? payload.failure ?? '未知原因');
+      return payload.nodeId + ' 执行失败';
     case 'node.skipped':
       return payload.nodeId + ' 未执行（早停跳过）';
     case 'pipeline.earlyStop':
@@ -76,9 +77,9 @@ export async function render(ctx) {
   try {
     detail = await ctx.get('/tasks/' + encodeURIComponent(taskId));
   } catch (error) {
-    return { node: errorBox(error.message, () => ctx.navigate('live/' + encodeURIComponent(taskId))) };
+    return { node: errorBox(panelError(error), () => ctx.navigate('live/' + encodeURIComponent(taskId))) };
   }
-  if (!detail.ok) return { node: errorBox(detail.message ?? '任务读取失败') };
+  if (!detail.ok) return { node: errorBox('无法读取数据，请重试') };
 
   const task = detail.task ?? {};
   const rounds = Array.isArray(detail.rounds) ? detail.rounds : [];
@@ -240,7 +241,7 @@ export async function render(ctx) {
       case 'node.failed': {
         const node = nodeOf(payload.nodeId);
         node.status = 'failed';
-        node.failure = payload.failure?.message ?? payload.failure ?? '节点失败';
+        node.failure = '节点执行失败';
         run.current = '';
         break;
       }
@@ -449,7 +450,7 @@ export async function render(ctx) {
         } catch {
           payload = {};
         }
-        statusLine.textContent = '事件流报错：' + (payload.message ?? '服务端返回错误');
+        statusLine.textContent = '事件流连接失败，请重试';
         run.connection = 'closed';
         paintConnection();
         closeSource();
@@ -561,11 +562,11 @@ export async function render(ctx) {
     try {
       result = await ctx.post('/tasks/' + encodeURIComponent(taskId) + '/run', {});
     } catch (error) {
-      statusLine.textContent = '启动失败：' + error.message;
+      statusLine.textContent = '启动失败，请重试';
       return;
     }
     if (!result.ok) {
-      statusLine.textContent = '启动失败：' + (result.message ?? '未知原因');
+      statusLine.textContent = '启动失败，请重试';
       return;
     }
     // 服务端现在立刻回轨迹号：首局也能实时跟，不用等快照落盘。
@@ -612,12 +613,12 @@ export async function render(ctx) {
     try {
       const result = await ctx.post('/tasks/' + encodeURIComponent(taskId) + '/cancel', {});
       if (!result.ok) {
-        statusLine.textContent = '中止失败：' + (result.message ?? '该任务当前没有在跑的流水线');
+        statusLine.textContent = '中止失败，请重试';
         return;
       }
       ctx.notice('已发出中止信号', 'ok');
     } catch (error) {
-      statusLine.textContent = '中止失败：' + error.message;
+      statusLine.textContent = '中止失败，请重试';
     }
   }
 
@@ -633,7 +634,7 @@ export async function render(ctx) {
         {},
       );
       if (!result.ok) {
-        statusLine.textContent = '重试失败：' + (result.message ?? '该轨迹没有失败节点可重试');
+        statusLine.textContent = '重试失败，请重试';
         return;
       }
       const nextRound = result.round?.roundId;
@@ -644,7 +645,7 @@ export async function render(ctx) {
       }
       ctx.notice('重试请求已提交', 'ok');
     } catch (error) {
-      statusLine.textContent = '重试失败：' + error.message;
+      statusLine.textContent = '重试失败，请重试';
     }
   }
 

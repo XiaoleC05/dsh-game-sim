@@ -1,3 +1,4 @@
+import { panelError } from '../dom.js';
 /**
  * 历史任务：首屏先给健康度汇总，明细下沉；搜索防抖、视图保存、删除强确认。
  * 只读跳转与写操作在视觉上分开，不可逆操作必须输入任务 id 才放行。
@@ -119,9 +120,8 @@ export async function render(ctx) {
   }
 
   /** 删除是不可逆操作：就地展开强确认，必须原样输入任务 id。 */
-  function deleteFlow(task, host) {
-    host.replaceChildren(
-      confirmDialog({
+  function deleteFlow(task, host, trigger) {
+    const dialog = confirmDialog({
         title: '删除任务「' + (task.title || task.id) + '」',
         impact: '该任务的全部轨迹、事件流、回放缓存与报告都会被删除，无法恢复。公共空间里别人正在读的报告也会消失。',
         phrase: task.id,
@@ -130,16 +130,19 @@ export async function render(ctx) {
           host.replaceChildren(loading('正在删除…'));
           try {
             const result = await ctx.del('/tasks/' + encodeURIComponent(task.id));
-            if (!result.ok) throw new Error(result.message ?? '删除失败');
-            ctx.notice('已删除任务：' + task.id, 'ok');
-            await load();
+            if (!result.ok) throw new Error('删除失败');
+            tasks = tasks.filter((row) => row.id !== task.id);
+            paintKpis();
+            paintList();
+            ctx.notice('已删除任务', 'ok');
           } catch (error) {
-            host.replaceChildren(errorBox(error.message, () => deleteFlow(task, host)));
+            host.replaceChildren(errorBox(panelError(error, '无法删除任务，请重试'), () => deleteFlow(task, host, trigger)));
           }
         },
-        onCancel: () => paintList(),
-      }),
-    );
+        onCancel: () => { host.replaceChildren(); trigger?.focus(); },
+    });
+    host.replaceChildren(dialog);
+    dialog.showModal?.();
   }
 
   function paintList() {
@@ -179,17 +182,17 @@ export async function render(ctx) {
                 const report = await ctx.get(
                   '/tasks/' + encodeURIComponent(task.id) + '/rounds/' + encodeURIComponent(task.latestRoundId) + '/report',
                 );
-                if (!report.ok) throw new Error(report.message ?? '报告生成失败');
+                if (!report.ok) throw new Error('报告生成失败');
                 downloadText(report.filename ?? task.latestRoundId + '.md', report.markdown ?? '');
                 ctx.notice('报告已下载：' + (report.filename ?? ''), 'ok');
               } catch (error) {
-                ctx.notice(error.message ?? '报告下载失败', 'bad');
+                ctx.notice(panelError(error, '无法下载报告，请重试'), 'bad');
               }
             }, { variant: 'btn-small' })
           : null,
         // 写操作与只读跳转分开：只有所有者看得到，且走危险色与强确认。
         task.canWrite
-          ? button('删除', () => deleteFlow(task, actionsHost), { variant: 'btn-small btn-danger' })
+          ? button('删除', (event) => deleteFlow(task, actionsHost, event.currentTarget), { variant: 'btn-small btn-danger' })
           : null,
       );
       return [
@@ -218,18 +221,18 @@ export async function render(ctx) {
   }
 
   async function load() {
-    listRegion.replaceChildren(loading('正在读取任务列表…'));
+    listRegion.replaceChildren(loading('正在读取任务列表', 'list'));
     try {
       const query = view.space === 'all' ? '' : '?space=' + encodeURIComponent(view.space);
       const payload = await ctx.get('/tasks' + query);
-      if (!payload.ok) throw new Error(payload.message ?? '任务列表读取失败');
+      if (!payload.ok) throw new Error('任务列表读取失败');
       tasks = Array.isArray(payload.tasks) ? payload.tasks : [];
       freshness.mark();
       paintKpis();
       paintList();
     } catch (error) {
       // 只降级明细区，KPI 与工具条仍可用。
-      listRegion.replaceChildren(errorBox(error.message, () => load()));
+      listRegion.replaceChildren(errorBox(panelError(error), () => load()));
     }
   }
 

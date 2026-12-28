@@ -1,3 +1,4 @@
+import { panelError } from '../dom.js';
 /**
  * 评测：三组对照 + 一组消融，按接口真实契约渲染。
  * 结果在 payload.result 里，指标在 group.summary 里，ablation 是 {baseline, variant} 对象。
@@ -100,11 +101,11 @@ export async function render(ctx) {
     try {
       payload = await ctx.get('/eval/results');
     } catch (error) {
-      resultRegion.replaceChildren(errorBox(error.message, () => loadResult()));
+      resultRegion.replaceChildren(errorBox(panelError(error), () => loadResult()));
       return;
     }
     if (!payload?.ok) {
-      resultRegion.replaceChildren(errorBox(payload?.message ?? '评测接口返回 ok=false', () => loadResult()));
+      resultRegion.replaceChildren(errorBox('无法读取数据，请重试', () => loadResult()));
       return;
     }
     freshness.mark();
@@ -288,14 +289,14 @@ export async function render(ctx) {
         ablation: state.selection.ablation,
         caseIds: state.selection.caseId ? [state.selection.caseId] : undefined,
       });
-      if (!result.ok) throw new Error(result.message ?? '评测启动失败');
+      if (!result.ok) throw new Error('评测启动失败');
       ctx.notice('评测已启动', 'ok');
       state.running = true;
       await paintProgress();
       startPolling();
     } catch (error) {
       runBtn.disabled = false;
-      progressRegion.replaceChildren(errorBox(error.message, () => startEval()));
+      progressRegion.replaceChildren(errorBox(panelError(error), () => startEval()));
     }
   }
 

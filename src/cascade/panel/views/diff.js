@@ -1,3 +1,4 @@
+import { panelError } from '../dom.js';
 /**
  * 差异对比：相邻演进、首尾演进、任意两节点。
  * preview 里的 +{...} 渲染成新增、-{...} 渲染成删除。
@@ -62,9 +63,9 @@ export async function render(ctx) {
   try {
     detail = await ctx.get('/tasks/' + encodeURIComponent(taskId));
   } catch (error) {
-    return { node: errorBox(error.message, () => ctx.navigate('diff/' + encodeURIComponent(taskId))) };
+    return { node: errorBox(panelError(error), () => ctx.navigate('diff/' + encodeURIComponent(taskId))) };
   }
-  if (!detail.ok) return { node: errorBox(detail.message ?? '任务读取失败') };
+  if (!detail.ok) return { node: errorBox('无法读取数据，请重试') };
 
   const task = detail.task ?? {};
   const rounds = Array.isArray(detail.rounds) ? detail.rounds : [];
@@ -89,10 +90,10 @@ export async function render(ctx) {
   let diffs = null;
   try {
     const payload = await ctx.get('/tasks/' + encodeURIComponent(taskId) + '/rounds/' + encodeURIComponent(roundId) + '/diff');
-    if (!payload.ok) throw new Error(payload.message ?? '差异读取失败');
+    if (!payload.ok) throw new Error('差异读取失败');
     diffs = payload.diffs ?? {};
   } catch (error) {
-    adjacentRegion.replaceChildren(errorBox(error.message, () => ctx.navigate('diff/' + encodeURIComponent(taskId) + '/' + encodeURIComponent(roundId))));
+    adjacentRegion.replaceChildren(errorBox(panelError(error), () => ctx.navigate('diff/' + encodeURIComponent(taskId) + '/' + encodeURIComponent(roundId))));
   }
 
   if (diffs) {
@@ -138,11 +139,11 @@ export async function render(ctx) {
             '&to=' +
             encodeURIComponent(crossState.to),
         );
-        if (!payload.ok) throw new Error(payload.message ?? '对比失败');
+        if (!payload.ok) throw new Error('对比失败');
         const cross = payload.cross;
         crossRegion.replaceChildren(diffEntry(cross.fromLabel + ' → ' + cross.toLabel, cross, { open: true }));
       } catch (error) {
-        crossRegion.replaceChildren(errorBox(error.message, () => loadCross()));
+        crossRegion.replaceChildren(errorBox(panelError(error), () => loadCross()));
       }
     }
 

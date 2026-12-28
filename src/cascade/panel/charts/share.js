@@ -5,8 +5,8 @@
 import { ROLE_LABEL, STATUS_LABEL, tokenText } from '../dom.js';
 
 function colorAt(index) {
-  const hue = (index * 47 + 210) % 360;
-  return 'hsl(' + hue + ' 62% 52%)';
+  const series = ['accent', 'series-alt', 'ok', 'warn', 'skip'];
+  return 'var(--' + series[index % series.length] + ')';
 }
 
 export function renderShare(rows, options = {}) {
@@ -44,7 +44,10 @@ export function renderShare(rows, options = {}) {
       seg.className = 'share-seg';
       seg.style.width = (tokens / total) * 100 + '%';
       seg.style.background = colorAt(index);
-      seg.title = row.nodeId + ' ' + tokenText(tokens) + '（' + ((tokens / total) * 100).toFixed(1) + '%）';
+      const label = row.nodeId + ' ' + tokenText(tokens) + '（' + ((tokens / total) * 100).toFixed(1) + '%）';
+      seg.setAttribute('data-tooltip', label);
+      seg.setAttribute('aria-label', label);
+      seg.tabIndex = 0;
       bar.append(seg);
     });
     wrap.append(bar);

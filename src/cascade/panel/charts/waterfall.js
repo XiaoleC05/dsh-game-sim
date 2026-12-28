@@ -23,17 +23,14 @@ function svgEl(tag, attrs = {}, children = []) {
   return node;
 }
 
-function barClass(status) {
-  if (status === 'pass') return '#23824f';
-  if (status === 'disagree') return '#b07a12';
-  if (status === 'failed') return '#b3261e';
-  if (status === 'running') return '#2f6df6';
-  return '#8b96a5';
+function barColor(status) {
+  return { pass: 'var(--ok)', disagree: 'var(--warn)', failed: 'var(--bad)', running: 'var(--accent)' }[status] ?? 'var(--skip)';
 }
 
 export function renderWaterfall(rows, options = {}) {
   const list = Array.isArray(rows) ? rows.filter(Boolean) : [];
   const wrap = document.createElement('div');
+  wrap.className = 'pipeline-frame';
   if (list.length === 0) {
     const empty = document.createElement('p');
     empty.className = 'hint';
@@ -57,21 +54,18 @@ export function renderWaterfall(rows, options = {}) {
     const latency = Number(row.latencyMs ?? 0);
     const ratio = maxMs > 0 ? Math.max(latency > 0 ? 0.01 : 0, latency / maxMs) : 0;
     const barW = Math.max(0, ratio * plotW);
-    const group = svgEl('g');
+    const group = svgEl('g', { tabindex: 0 });
     const label = row.nodeId + ' ' + (row.roleLabel ?? ROLE_LABEL[row.role] ?? '');
-    group.append(
-      svgEl('title', {}, [
-        document.createTextNode(
-          label + '：' + msText(latency) + '，占全链 ' + ((Number(row.msShare ?? 0)) * 100).toFixed(1) + '%，状态 ' + (STATUS_LABEL[row.status] ?? row.status ?? '未知'),
-        ),
-      ]),
-    );
+    const tooltip = label + ' · ' + msText(latency) + ' · ' + ((Number(row.msShare ?? 0)) * 100).toFixed(1) + '% · ' +
+      (STATUS_LABEL[row.status] ?? row.status ?? '未知');
+    group.setAttribute('data-tooltip', tooltip);
+    group.setAttribute('aria-label', tooltip);
     group.append(
       svgEl('text', { x: LABEL_W - 10, y: y + BAR_H, 'text-anchor': 'end', class: 'pipe-role' }, [document.createTextNode(label)]),
     );
     group.append(svgEl('rect', { x: LABEL_W, y, width: plotW, height: BAR_H, rx: 4, fill: 'var(--surface-3)' }));
     if (barW > 0) {
-      group.append(svgEl('rect', { x: LABEL_W, y, width: barW, height: BAR_H, rx: 4, fill: barClass(row.status) }));
+      group.append(svgEl('rect', { x: LABEL_W, y, width: barW, height: BAR_H, rx: 4, fill: barColor(row.status) }));
     }
     const note = latency > 0 ? msText(latency) + ' · ' + ((Number(row.msShare ?? 0)) * 100).toFixed(0) + '%' : STATUS_LABEL[row.status] ?? '未执行';
     group.append(

@@ -1,3 +1,4 @@
+import { panelError } from '../dom.js';
 /**
  * 指标看板：四个比率 + 耗时瀑布 + Token 占比 + 口径说明。
  * 比率为 null 时显示「不适用」，不显示 0%。
@@ -42,9 +43,9 @@ export async function render(ctx) {
   try {
     detail = await ctx.get('/tasks/' + encodeURIComponent(taskId));
   } catch (error) {
-    return { node: errorBox(error.message, () => ctx.navigate('metrics/' + encodeURIComponent(taskId))) };
+    return { node: errorBox(panelError(error), () => ctx.navigate('metrics/' + encodeURIComponent(taskId))) };
   }
-  if (!detail.ok) return { node: errorBox(detail.message ?? '任务读取失败') };
+  if (!detail.ok) return { node: errorBox('无法读取数据，请重试') };
 
   const task = detail.task ?? {};
   const rounds = Array.isArray(detail.rounds) ? detail.rounds : [];

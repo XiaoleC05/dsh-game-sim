@@ -15,7 +15,7 @@ const COLLABORATION_CSS = `
   height: 100%;
   min-width: 0;
   overflow-y: auto;
-  padding: calc(var(--dsh-frame-top-clearance, 0px) + 28px) var(--collab-inset) 48px;
+  padding: calc(var(--dsh-frame-top-clearance, 0px) + var(--collab-top-inset, 28px)) var(--collab-inset) 48px;
   background: var(--dsw-alias-bg-base);
   color: var(--dsw-alias-label-primary);
   font: var(--collab-type-row);
@@ -93,7 +93,29 @@ const COLLABORATION_CSS = `
 .dsh-collab__order { flex: none; min-width: 2ch; font-weight: 500; color: var(--dsw-alias-state-business-primary); }
 .dsh-collab__pre { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; }
 .dsh-collab__result strong { font-weight: 500; }
-.dsh-collab__frame { border: 0; display: block; width: 100%; height: max(560px, calc(100dvh - 230px)); }
+:where([data-platform='darwin']) .dsh-collab { --collab-top-inset: var(--collab-gap-card); }
+.dsh-collab__frame { border: 0; display: block; width: 100%; height: 100%; min-height: 0; }
+.dsh-collab[data-panel-frame] { display: flex; flex-direction: column; overflow: hidden; padding-bottom: var(--collab-gap-card); }
+.dsh-collab[data-panel-frame] .dsh-collab__wrap { display: flex; flex: 1; flex-direction: column; width: 100%; min-height: 0; }
+.dsh-collab[data-panel-frame] .dsh-collab__panel { flex: 1; min-height: 0; }
+.dsh-collab[data-panel-frame] .dsh-collab__wrap > :is(header, nav) { flex: none; }
+.dsh-collab [role='tabpanel']:focus-visible {
+  outline: var(--dsw-focus-ring-width) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));
+  outline-offset: 2px;
+}
+.dsh-collab__model > label { flex: 1 1 16rem; }
+.dsh-collab__model-label { min-width: 0; overflow-wrap: anywhere; }
+.dsh-collab__session-row { align-items: end; }
+.dsh-collab__session-row > .dsh-collab__field { flex: 1 1 16rem; }
+@media (max-height: 560px) {
+  .dsh-collab[data-panel-frame] { display: block; overflow-y: auto; }
+  .dsh-collab[data-panel-frame] .dsh-collab__panel { min-height: 55dvh; }
+  .dsh-collab__frame { height: 55dvh; }
+}
+@container dsh-collab (max-width: 420px) {
+  .dsh-collab__wrap { gap: var(--collab-gap-card); }
+  .dsh-collab__tabs { gap: var(--collab-gap-label); }
+}
 .dsh-collab__panel-message, .dsh-collab__loading {
   display: grid;
   min-height: 12rem;
@@ -144,6 +166,22 @@ window.__ModuleLoader__.load({
       { id: 'setup', label: '协同推演', kind: 'panel', route: 'setup' },
       { id: 'eval', label: '模型评测', kind: 'panel', route: 'eval' },
       { id: 'history', label: '历史', kind: 'panel', route: 'history' },
+    ];
+    const PANEL_MESSAGE = 'dsh-game-sim:panel';
+    const PANEL_TOKENS = [
+      '--dsw-alias-bg-base', '--dsw-alias-settings-card-fill', '--dsw-alias-bg-module-platform',
+      '--dsw-alias-bg-overlay', '--dsw-alias-border-l3', '--dsw-alias-border-l4',
+      '--dsw-alias-label-primary', '--dsw-alias-label-secondary', '--dsw-alias-state-business-primary',
+      '--dsw-alias-state-business-tertiary', '--dsw-alias-state-success-primary', '--dsw-alias-state-success-tertiary',
+      '--dsw-alias-state-warn-label', '--dsw-alias-state-warn-tertiary', '--dsw-alias-state-error-primary',
+      '--dsw-alias-interactive-bg-hover-danger', '--dsw-alias-label-primary-foreground', '--dsw-alias-button-primary-fill',
+      '--dsw-alias-button-primary-hover', '--dsw-alias-interactive-bg-hover', '--dsw-alias-interactive-bg-active',
+      '--dsw-alias-appearance-selected-fill', '--dsw-alias-border-selected', '--dsw-alias-tooltip-bg',
+      '--dsw-alias-tooltip-label', '--dsw-alias-bg-skeleton', '--dsw-alias-bg-mask-1',
+      '--dsw-alias-scrollbar-bg-l1', '--dsw-alias-state-done-primary', '--dsw-font-family',
+      '--ds-font-family-code', '--dsw-focus-ring-color', '--dsw-focus-ring-width',
+      '--dsw-radius-xs', '--dsw-radius-sm', '--dsw-radius-md',
+      '--dsw-radius-lg', '--dsw-radius-xl', '--dsw-radius-panel',
     ];
     const VIEW_BY_ID = {};
     for (const view of VIEWS) VIEW_BY_ID[view.id] = view;
@@ -501,9 +539,9 @@ window.__ModuleLoader__.load({
       React.useEffect(() => runtime.onAvailability(() => refreshAvailability((value) => value + 1)), [runtime]);
       const current = VIEW_BY_ID[normalizeView(view) || 'compare'];
       const connected = runtime.hasConnection();
-      return h('div', { className: 'dsh-collab', 'data-collaboration-view': current.id },
+      return h('div', { className: 'dsh-collab', 'data-collaboration-view': current.id, 'data-panel-frame': current.kind === 'panel' ? '' : undefined },
         h('div', { className: 'dsh-collab__wrap' },
-          h('div', { className: 'dsh-collab__header' },
+          h('header', { className: 'dsh-collab__header' },
             h('div', { className: 'dsh-collab__heading' },
               h('h1', { className: 'dsh-collab__title' }, TITLE),
               h('p', { className: 'dsh-collab__note' }, '同题对比、按规则分工与接力复核调用 Harness 子代理；协同推演、模型评测与历史打开原 Cascade 控制台。')),
@@ -517,10 +555,10 @@ window.__ModuleLoader__.load({
               onKeyDown: (event) => onTabKey(event, item.id),
               onClick: () => { runtime.nav.set(item.id); },
             }, item.label))),
-          h('section', { role: 'tabpanel', id: 'collab-panel-' + current.id, 'aria-labelledby': 'collab-tab-' + current.id, className: 'dsh-collab__panel' },
+          h('section', { role: 'tabpanel', id: 'collab-panel-' + current.id, 'aria-labelledby': 'collab-tab-' + current.id, className: 'dsh-collab__panel', tabIndex: 0 },
             current.kind === 'collab'
               ? h(CollaborationTools, { mode: current.id, runtime, notify })
-              : h(PanelFrame, { key: current.id, view: current, runtime }))));
+              : h(PanelFrame, { key: current.id, view: current, runtime, notify }))));
     }
 
     function Loading({ list = false, label }) {
@@ -528,9 +566,37 @@ window.__ModuleLoader__.load({
         list ? ['first', 'second', 'third'].map((line) => h('span', { key: line, 'aria-hidden': true })) : h('span', { 'aria-hidden': true }));
     }
 
-    function PanelFrame({ view, runtime }) {
+    function PanelFrame({ view, runtime, notify }) {
       const [state, setState] = React.useState({ phase: 'loading', src: null });
       const [attempt, setAttempt] = React.useState(0);
+      const iframe = React.useRef(null);
+      const postTheme = () => {
+        const node = iframe.current;
+        if (!node?.contentWindow) return;
+        const origin = new URL(node.src, window.location.href).origin;
+        if (origin !== window.location.origin) return;
+        const style = window.getComputedStyle(node);
+        const tokens = Object.fromEntries(PANEL_TOKENS.map((key) => [key, style.getPropertyValue(key).trim()]).filter(([, value]) => value));
+        const scheme = style.colorScheme.includes('dark') && !style.colorScheme.includes('light') ? 'dark' : 'light';
+        node.contentWindow.postMessage({ channel: PANEL_MESSAGE, type: 'theme', scheme, tokens, toast: notify() }, origin);
+      };
+      React.useEffect(() => {
+        if (!state.src || typeof window === 'undefined' || typeof window.addEventListener !== 'function' || !iframe.current) return;
+        const receive = (event) => {
+          if (event.source !== iframe.current?.contentWindow || event.origin !== window.location.origin ||
+              event.data?.channel !== PANEL_MESSAGE) return;
+          if (event.data.type === 'ready') postTheme();
+          if (event.data.type === 'notice' && typeof event.data.text === 'string') {
+            notify(event.data.text.slice(0, 200), event.data.success === true ? 'success' : undefined);
+          }
+        };
+        window.addEventListener('message', receive);
+        const observer = typeof MutationObserver === 'function' ? new MutationObserver(postTheme) : null;
+        observer?.observe(document.documentElement, { attributes: true });
+        observer?.observe(document.body, { attributes: true });
+        postTheme();
+        return () => { window.removeEventListener('message', receive); observer?.disconnect(); };
+      }, [state.src]);
       React.useEffect(() => {
         let alive = true;
         setState({ phase: 'loading', src: null });
@@ -542,7 +608,7 @@ window.__ModuleLoader__.load({
         });
         return () => { alive = false; };
       }, [view.id, runtime, attempt]);
-      if (state.phase === 'ready') return h('iframe', { src: state.src, title: view.label, className: 'dsh-collab__frame' });
+      if (state.phase === 'ready') return h('iframe', { src: state.src, title: view.label, className: 'dsh-collab__frame', ref: iframe, onLoad: postTheme });
       if (state.phase === 'loading') return h(Loading, { label: '正在打开控制台' });
       const copy = state.phase === 'idle' ? '控制台尚未启动，请启动插件面板后重试' : '无法打开控制台，请重试';
       return h('div', { className: 'dsh-collab__panel-message' },
@@ -733,7 +799,7 @@ window.__ModuleLoader__.load({
           h('p', { className: 'dsh-collab__note' }, copy.description),
           h('p', { className: 'dsh-collab__note' }, copy.hint)),
         h('section', { 'aria-label': '目标会话', className: 'dsh-collab__card' },
-          h('div', { className: 'dsh-collab__row' },
+          h('div', { className: 'dsh-collab__row dsh-collab__session-row' },
             h('label', { className: 'dsh-collab__field' }, '目标会话',
               h('select', {
                 'aria-label': '目标会话', value: sessionId, className: 'dsh-collab__select',
@@ -766,7 +832,7 @@ window.__ModuleLoader__.load({
                     onChange: (event) => toggleModel(option.key, Boolean(event.target.checked)),
                   }),
                   checked ? h('span', { className: 'dsh-collab__order' }, '#' + (index + 1)) : null,
-                  h('span', null, option.label)),
+                  h('span', { className: 'dsh-collab__model-label' }, option.label)),
                 mode === 'assign' && checked ? h('select', {
                   'aria-label': option.label + ' 的任务类型', value: roles[option.key] || '', className: 'dsh-collab__select', disabled: pending,
                   onChange: (event) => changeRole(option.key, event.target.value),
@@ -841,7 +907,7 @@ window.__ModuleLoader__.load({
                 }) : null;
               }
               const dispose = slots.register({ name: 'shell.overlay', id: 'cascade.collaboration-toast' }, CollaborationToast);
-              notify = (text, tone) => { publish({ id: ++serial, text, tone }); return true; };
+              notify = (text, tone) => { if (typeof text === 'string') publish({ id: ++serial, text, tone }); return true; };
               return () => { notify = () => false; dispose?.(); };
             });
           } catch { /* Other carriers may not expose the overlay slot. */ }

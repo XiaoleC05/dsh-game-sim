@@ -1,3 +1,4 @@
+import { panelError } from '../dom.js';
 /**
  * 轨迹详情：节点执行、正文与 issues、溯源树、异议闭环、分叉。
  */
@@ -47,9 +48,9 @@ export async function render(ctx) {
   try {
     detail = await ctx.get('/tasks/' + encodeURIComponent(taskId));
   } catch (error) {
-    return { node: errorBox(error.message, () => ctx.navigate('trace/' + encodeURIComponent(taskId))) };
+    return { node: errorBox(panelError(error), () => ctx.navigate('trace/' + encodeURIComponent(taskId))) };
   }
-  if (!detail.ok) return { node: errorBox(detail.message ?? '任务读取失败') };
+  if (!detail.ok) return { node: errorBox('无法读取数据，请重试') };
 
   const task = detail.task ?? {};
   const rounds = Array.isArray(detail.rounds) ? detail.rounds : [];
@@ -445,7 +446,7 @@ export async function render(ctx) {
         fromNode: forkState.fromNode || null,
         patch,
       });
-      if (!result.ok) throw new Error(result.message ?? '分叉失败');
+      if (!result.ok) throw new Error('分叉失败');
       const nextRound = result.round?.roundId;
       ctx.notice('已生成新轨迹：' + (nextRound ?? ''), 'ok');
       if (nextRound) {
@@ -453,7 +454,7 @@ export async function render(ctx) {
         ctx.navigate('live/' + encodeURIComponent(taskId) + '/' + encodeURIComponent(nextRound));
       }
     } catch (error) {
-      noticeRegion.replaceChildren(errorBox(error.message, () => submitFork()));
+      noticeRegion.replaceChildren(errorBox(panelError(error), () => submitFork()));
     }
   }
 

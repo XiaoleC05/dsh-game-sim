@@ -194,7 +194,7 @@ test('回放视图：真实提示与原始响应按需加载，失败只降级�
     assert.ok(loadBtn, '必须有载入按钮');
     loadBtn.dispatch('click');
     await new Promise((resolve) => setImmediate(resolve));
-    assert.match(texts(rendered.node).join('|'), /回放缓存读不到/, '失败要就地显示并可重试');
+    assert.match(texts(rendered.node).join('|'), /操作失败，请重试/, '失败要就地显示并可重试');
 
     failNext = false;
     const retryBtn = findNode(rendered.node, (node) => node.tagName === 'BUTTON' && String(node.textContent) === '重试');
@@ -358,6 +358,7 @@ test('历史页：首屏给健康度汇总，删除要强确认，非所有者�
   const dels = [];
   try {
     const view = await import('../src/cascade/panel/views/history.js');
+    let deleteFails = true;
     const tasks = [
       { id: 'task-a', title: '甲任务', scenarioId: 'architecture', skillId: 'arch-review', space: 'private', owner: { id: 'me', name: '我' }, status: 'done', queueLength: 4, updatedAt: '2026-12-15T00:00:00Z', canWrite: true, latestRoundId: 'r1' },
       { id: 'task-b', title: '乙任务', scenarioId: 'architecture', skillId: 'arch-review', space: 'public', owner: { id: 'other', name: '别人' }, status: 'paused', queueLength: 3, updatedAt: '2026-12-15T00:00:00Z', canWrite: false },
@@ -372,6 +373,7 @@ test('历史页：首屏给健康度汇总，删除要强确认，非所有者�
       },
       del: async (path) => {
         dels.push(path);
+        if (deleteFails) throw new Error('private server failure');
         return { ok: true, deleted: true };
       },
     };
@@ -410,7 +412,19 @@ test('历史页：首屏给健康度汇总，删除要强确认，非所有者�
     assert.equal(confirmBtn.disabled, false);
     confirmBtn.dispatch('click');
     await new Promise((resolve) => setImmediate(resolve));
-    assert.deepEqual(dels, ['/tasks/task-a']);
+    const failed = texts(rendered.node).join('|');
+    assert.match(failed, /甲任务/, '删除失败必须保留原行');
+    assert.match(failed, /无法删除任务/);
+    assert.doesNotMatch(failed, /private server failure/);
+    deleteFails = false;
+    const retryDelete = findNode(rendered.node, (node) => node.tagName === 'BUTTON' && String(node.textContent) === '重试');
+    retryDelete.dispatch('click');
+    const retryInput = findNode(rendered.node, (node) => node.tagName === 'INPUT' && node.attributes['aria-label'] === '输入 task-a 以确认');
+    retryInput.value = 'task-a';
+    retryInput.dispatch('input');
+    findNode(rendered.node, (node) => node.tagName === 'BUTTON' && String(node.textContent) === '永久删除').dispatch('click');
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.deepEqual(dels, ['/tasks/task-a', '/tasks/task-a']);
     rendered.cleanup?.();
   } finally {
     undoStorage();
@@ -548,15 +562,14 @@ test('共享管理：改公共前说明影响范围，保存走 PATCH', async ()
   }
 });
 
-test('错误提示：401/403/404/409 翻译成原因与建议动作，并带请求标识', async () => {
+test('错误提示：HTTP 状态映射为建议动作，隐藏底层报文', async () => {
   const { explainHttp } = await import('../src/cascade/panel/dom.js');
-  assert.match(explainHttp(403, '无权访问该讨论空间'), /无权访问或操作/);
-  assert.match(explainHttp(403, 'x'), /共享名单/);
-  assert.match(explainHttp(401, ''), /有效令牌/);
-  assert.match(explainHttp(404, ''), /可能已被删除/);
-  assert.match(explainHttp(409, ''), /先中止或等它结束/);
-  assert.match(explainHttp(400, '队列至少 3 个节点'), /队列至少 3 个节点/);
-  assert.match(explainHttp(500, '炸了', 'req-abc'), /req-abc/);
+  assert.match(explainHttp(403, '内部报文'), /联系任务所有者/);
+  assert.match(explainHttp(401), /重新登录/);
+  assert.match(explainHttp(404), /历史列表/);
+  assert.match(explainHttp(409), /等它结束/);
+  assert.match(explainHttp(400), /检查表单/);
+  assert.doesNotMatch(explainHttp(500, '内部报文', 'req-abc'), /内部报文|req-abc|。$/);
 });
 
 test('新建页：低频参数折叠，盲审与重跑上限真的提交到任务', async () => {
@@ -707,6 +720,7 @@ test('静态资源经处理器可达，越权路径被挡', async () => {
       ['/', 'text/html'],
       ['/panel/', 'text/html'],
       ['/panel/app.js', 'text/javascript'],
+      ['/panel/theme.js', 'text/javascript'],
       ['/panel/styles.css', 'text/css'],
       ['/panel/views/live.js', 'text/javascript'],
       ['/panel/charts/pipeline.js', 'text/javascript'],

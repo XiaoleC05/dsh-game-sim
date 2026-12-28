@@ -71,23 +71,9 @@ export function renderPipeline(nodes, options = {}) {
     const x = PAD + index * (BOX_W + GAP);
     const y = PAD;
     const status = String(node.status ?? 'idle');
-    const group = svgEl('g', { class: 'pipe-group', 'data-node-id': node.nodeId });
-
-    group.append(
-      svgEl('title', {}, [
-        document.createTextNode(
-          node.nodeId +
-            ' ' +
-            roleOf(node) +
-            '，模型 ' +
-            (node.usedModelId ?? node.modelId ?? '未绑定') +
-            '，状态 ' +
-            stateOf(node) +
-            (node.skipReason ? '，原因：' + node.skipReason : '') +
-            (node.failure ? '，失败：' + (node.failure.message ?? node.failure) : ''),
-        ),
-      ]),
-    );
+    const tooltip = [node.nodeId, roleOf(node), node.usedModelId ?? node.modelId ?? '未绑定', stateOf(node)].join(' · ');
+    const group = svgEl('g', { class: 'pipe-group', 'data-node-id': node.nodeId, tabindex: 0,
+      'data-tooltip': tooltip, 'aria-label': tooltip });
 
     group.append(svgEl('rect', { x, y, width: BOX_W, height: BOX_H, rx: 10, class: 'pipe-box ' + status }));
 
@@ -113,7 +99,7 @@ export function renderPipeline(nodes, options = {}) {
     );
     group.append(
       svgEl('text', { x: x + 12, y: y + 48, class: 'pipe-model' }, [
-        document.createTextNode(clip(node.usedModelId ?? node.modelId ?? '未绑定模型', 21)),
+        document.createTextNode(clip(node.usedModelId ?? node.modelId ?? '未绑定模型', 17)),
       ]),
     );
     group.append(
