@@ -1,3 +1,24 @@
+# OS & Editor
+.DS_Store
+Thumbs.db
+Desktop.ini
+*.swp
+*.swo
+*~
+.vscode/*
+!.vscode/extensions.json
+.idea/
+
+# Local AI instruction overrides (never commit)
+AGENTS.override.md
+CLAUDE.local.md
+
+# Local environment secrets
+.env
+.env.local
+.env.*.local
+
+# Project
 .cascade/
 .game-sim/
 node_modules/

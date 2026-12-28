@@ -2,10 +2,13 @@
 
 一个模型提方案，几个模型按预设标准串联审查，链末裁决。全 PASS 提前收工，出现异议就逐条采纳或驳回。**没有 API Key 也能跑完全程。**
 
+[![repo-check](https://github.com/XiaoleC05/dsh-game-sim/actions/workflows/repo-check.yml/badge.svg)](https://github.com/XiaoleC05/dsh-game-sim/actions/workflows/repo-check.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 ![Node >= 22](https://img.shields.io/badge/node-%3E%3D22-339933)
 
 > 兼容 DSH 0.4.0-rc.1 · 当前版本 0.12.0 · 源码 [XiaoleC05/dsh-game-sim](https://github.com/XiaoleC05/dsh-game-sim) · [变更日志](CHANGELOG.md) · [MIT 许可](LICENSE)
+
+[快速开始](#快速开始) · [装进 DSH](#装进-dsh) · [能做什么](#能做什么) · [接真实模型](#接真实模型) · [项目结构](#项目结构) · [文档](#文档) · [协议](#协议)
 
 DSH 插件，也能独立跑。解决的是「单个模型说的方案，没人复核就直接用了」——把审查做成流水线，把异议、理由和 Token 花销全部留痕，事后能回放、能追问、能从任意节点分叉重跑。
 
@@ -17,6 +20,8 @@ Token   1254/120000
 ```
 
 > 上面是离线 `sim` 通道的实测输出。`sim` 是确定性模拟，数字只证明管线与口径能跑通，**不代表任何真实模型水平**。
+
+![Cascade 控制台预览](docs/assets/preview.png)
 
 ## 快速开始
 

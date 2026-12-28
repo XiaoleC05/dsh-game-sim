@@ -1,0 +1,94 @@
+name: repo-check
+
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+jobs:
+  repo-check:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Governance baseline checks
+        shell: bash
+        env:
+          IS_TEMPLATE: ${{ github.event.repository.is_template }}
+          IS_PRIVATE: ${{ github.event.repository.private }}
+        run: |
+          set -euo pipefail
+
+          fail() {
+            echo "::error::$1"
+            exit 1
+          }
+
+          for f in README.md AGENTS.md; do
+            if [ ! -s "$f" ]; then
+              fail "Required file missing or empty: $f"
+            fi
+          done
+
+          agents_lines=$(wc -l < AGENTS.md)
+          agents_bytes=$(wc -c < AGENTS.md)
+          echo "AGENTS.md size: ${agents_lines} lines, ${agents_bytes} bytes"
+          if [ "$agents_lines" -gt 100 ]; then
+            fail "AGENTS.md exceeds 100 lines (${agents_lines})"
+          fi
+          if [ "$agents_bytes" -gt 4096 ]; then
+            fail "AGENTS.md exceeds 4096 bytes (${agents_bytes})"
+          fi
+
+          SENTINEL='<!-- TEMPLATE_TODO -->'
+
+          if [ "$IS_TEMPLATE" = "true" ]; then
+            echo "Template repository self-check mode."
+            for f in README.md AGENTS.md; do
+              if ! grep -Fq "$SENTINEL" "$f"; then
+                fail "Template file $f must retain sentinel: $SENTINEL"
+              fi
+            done
+            if [ ! -s "docs/ruleset-main.json" ]; then
+              fail "Template repository must include docs/ruleset-main.json"
+            fi
+            python3 -c '
+          import json, sys
+          data = json.load(open("docs/ruleset-main.json", encoding="utf-8"))
+          assert data.get("enforcement") == "active", "enforcement must be active"
+          assert data.get("bypass_actors", []) == [], "bypass_actors must be empty"
+          print("docs/ruleset-main.json validated successfully.")
+          '
+          else
+            echo "Concrete repository check mode (private=${IS_PRIVATE})."
+            for f in README.md AGENTS.md; do
+              if grep -Fq "$SENTINEL" "$f"; then
+                fail "Unresolved template sentinel ($SENTINEL) found in $f"
+              fi
+            done
+            if [ "$IS_PRIVATE" = "false" ]; then
+              if [ ! -s "LICENSE" ] && [ ! -s "LICENSE.md" ] && [ ! -s "LICENSE.txt" ]; then
+                fail "Public repository must include LICENSE (or LICENSE.md / LICENSE.txt)"
+              fi
+            fi
+          fi
+
+          echo "Governance baseline checks passed."
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Project verification
+        shell: bash
+        run: |
+          set -euo pipefail
+          # 模板占位已替换为本仓库真实验证命令，与 ci.yml 保持一致
+          npm test
+          npm run accept:cascade
