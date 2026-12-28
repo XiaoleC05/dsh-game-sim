@@ -6,20 +6,19 @@ import { join } from 'node:path';
 const ROOT = process.cwd();
 const read = (relative) => readFile(join(ROOT, relative), 'utf8');
 
-test('client.js 是纯浏览器壳：零 node:*、零 src/ 依赖、零 @deepseek-ai 静态导入', async () => {
+test('client.js 是纯浏览器壳：零 node:*、零 src/ 依赖、仅可选接入宿主 Toast', async () => {
   const source = await read('client.js');
   assert.doesNotMatch(source, /from\s+['"]node:/);
   assert.doesNotMatch(source, /from\s+['"][^'"]*src\//);
   assert.doesNotMatch(source, /from\s+['"]@deepseek-ai/);
-  assert.doesNotMatch(source, /require\(['"]@deepseek-ai/);
+  assert.deepEqual([...source.matchAll(/require\(['"](@deepseek-ai[^'"]+)['"]\)/g)].map((match) => match[1]), ['@deepseek-ai/dsh-client-ui-primitives']);
 });
 
 test('client.js 使用 0.4 冒号关联服务键 remote:models，不再保留旧点号键', async () => {
   const source = await read('client.js');
-  assert.match(source, /ctx\.inject\(\['connection', 'remote', 'remote:models'\]/, '可选注入必须使用 remote:models');
-  assert.match(source, /name === 'remote:models'/, '作用域查找必须使用 remote:models');
+  assert.match(source, /\['remote', 'remote:models'\]/, '可选注入必须使用关联服务键');
+  assert.match(source, /service\('remote:models'\)/, '查找应优先使用关联服务键');
   assert.equal(source.includes("'remote.models'"), false, '旧点号关联键已移除');
-  assert.match(source, /remote\.models/, '属性访问仍保持点号 remote.models');
 });
 
 test('client.js 挂到右侧栏单个页签并通过动态地址连面板', async () => {

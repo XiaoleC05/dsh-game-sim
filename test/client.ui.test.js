@@ -393,7 +393,7 @@ test('client UI: 会话来自 overview.tasks，模型合并 load 与 catalog，�
   await runtime.flush();
   assert.equal(call.signal.aborted, true, '取消必须 abort 传给 RPC 的 signal');
   tree = runtime.tree;
-  assert.match(textOf(tree), /已取消。/);
+  assert.match(textOf(tree), /已取消/);
   assert.equal(findOne(tree, (node) => node.tag === 'button' && textOf(node) === '取消协作'), undefined);
   start = runButton(tree, '开始同题对比');
   assert.equal(textOf(start), '开始同题对比');
@@ -480,11 +480,13 @@ test('client UI: connection 服务迟到时从降级提示切到协作表单并�
   services.remote = env.remote;
   const entry = app.pendingInjections.find((item) => item.deps.includes('connection'));
   assert.ok(entry, '应登记可选的 connection/remote 子作用域');
-  assert.ok(entry.deps.includes('remote:models'), 'remote 模型目录应使用冒号关联键');
-  assert.equal(entry.deps.includes('remote.models'), false, '不应继续注入旧点号关联键');
+  const catalogEntry = app.pendingInjections.find((item) => item.deps.includes('remote:models'));
+  assert.ok(catalogEntry, 'remote 模型目录应使用独立的冒号关联键');
+  assert.equal(catalogEntry.deps.includes('remote.models'), false, '不应继续注入旧点号关联键');
   assert.equal(entry.active, false);
   entry.active = true;
   const cleanup = entry.callback(app.scopeOf());
+  catalogEntry.callback(app.scopeOf());
   entry.cleanup = typeof cleanup === 'function' ? cleanup : null;
   await runtime.flush();
   assert.doesNotMatch(textOf(runtime.tree), /未连接宿主/);
@@ -512,7 +514,12 @@ test('client UI: 0.4 冒号关联服务 remote:models 就绪时注入并拉取�
 
   const stale = applyPlugin(plugin, { services: { connection: env.connection, remote: {}, 'remote.models': env.remote.models } });
   assert.equal(stale.ready(['connection', 'remote', 'remote:models']), false, '旧点号键不得再满足 remote:models 注入');
-  assert.equal(stale.pendingInjections.find((item) => item.deps.includes('connection')).active, false);
+  assert.equal(stale.pendingInjections.find((item) => item.deps.includes('remote:models')).active, false);
+  assert.equal(stale.pendingInjections.find((item) => item.deps.includes('connection')).active, true);
+  await mount(plugin, stale, runtime);
+  assert.match(textOf(runtime.tree), /原生模型目录暂不可用/);
+  assert.ok(checkbox(runtime.tree, SONNET), '目录缺席时保留外部模型');
+  runtime.unmount();
 });
 
 test('client UI: RPC 错误码映射中文并恢复可重试状态', async () => {
@@ -536,6 +543,10 @@ test('client UI: RPC 错误码映射中文并恢复可重试状态', async () =>
   assert.match(textOf(alert), /目标会话已结束或不存在/);
   const start = runButton(runtime.tree, '开始同题对比');
   assert.equal(start.props.disabled, false, '失败后应允许重试');
+  const draft = findOne(runtime.tree, (node) => node.tag === 'textarea');
+  assert.equal(draft.props.value, '检查结果');
+  assert.equal(checkbox(runtime.tree, SONNET).props.checked, true);
+  assert.equal(checkbox(runtime.tree, OPUS).props.checked, true);
 });
 
 test('client UI: 无 connection 不崩，六个入口仍在且 Cascade iframe 可用', async () => {

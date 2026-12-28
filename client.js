@@ -94,7 +94,30 @@ const COLLABORATION_CSS = `
 .dsh-collab__pre { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; }
 .dsh-collab__result strong { font-weight: 500; }
 .dsh-collab__frame { border: 0; display: block; width: 100%; height: max(560px, calc(100dvh - 230px)); }
-.dsh-collab__panel-message { padding: var(--collab-gap-card); }
+.dsh-collab__panel-message, .dsh-collab__loading {
+  display: grid;
+  min-height: 12rem;
+  place-content: center;
+  justify-items: center;
+  gap: var(--collab-gap-control);
+  padding: var(--collab-gap-card);
+}
+.dsh-collab__loading span {
+  width: 20px;
+  height: 20px;
+  border: 2px solid var(--dsw-alias-border-l3);
+  border-top-color: var(--dsw-alias-state-business-primary);
+  border-radius: 50%;
+  corner-shape: round;
+  animation: dsh-collab-spin 0.8s linear infinite;
+}
+@keyframes dsh-collab-spin { to { transform: rotate(1turn); } }
+@media (prefers-reduced-motion: reduce) { .dsh-collab__loading span { animation: none; } }
+.dsh-collab__skeleton { display: grid; gap: var(--collab-gap-control); }
+.dsh-collab__skeleton span { height: 20px; border-radius: var(--dsw-radius-xs); background: var(--dsw-alias-bg-skeleton); }
+.dsh-collab__skeleton span:nth-child(2) { width: 75%; }
+.dsh-collab__skeleton span:nth-child(3) { width: 50%; }
+.dsh-collab__select[aria-invalid='true'] { border-color: var(--dsw-alias-state-error-primary); }
 @media (pointer: coarse) {
   .dsh-collab__select, .dsh-collab__textarea { font: var(--collab-type-section); }
 }
@@ -107,6 +130,9 @@ window.__ModuleLoader__.load({
   factory(require) {
     const React = require('react');
     const h = React.createElement;
+    let HostToast;
+    try { HostToast = require('@deepseek-ai/dsh-client-ui-primitives').Toast; } catch { /* Optional host presentation. */ }
+
     const SETTINGS_CHANNEL = '/harness-settings';
     const NATIVE_ENGINE_ID = 'deepseek-harness';
     const TITLE = '多模型协作';
@@ -144,16 +170,16 @@ window.__ModuleLoader__.load({
       },
     };
     const ERROR_MESSAGES = {
-      invalid: '输入无效：请确认已选择目标会话、2–4 个不重复的模型，并填写不超过 12000 字的任务内容（智能分工最多 16 行）。',
-      'no-process': '目标会话已结束或不存在，请刷新会话列表后重试。',
-      'subagents-unavailable': '本机未启用 DSH 子代理，暂时无法发起多模型协作。',
-      forbidden: '当前权限不允许这项操作。',
-      unavailable: '多模型服务暂不可用，请稍后重试。',
-      readonly: '当前配置只读。',
-      conflict: '配置已变化，请刷新后重试。',
-      'unsupported-provider': '该模型路由暂不受支持，请重新选择模型。',
-      'invalid-engine': '引擎配置无效，请刷新后重试。',
-      unsupported: '当前状态不支持这项操作。',
+      invalid: '输入无效：请确认已选择目标会话、2–4 个不重复的模型，并填写不超过 12000 字的任务内容（智能分工最多 16 行）',
+      'no-process': '目标会话已结束或不存在，请刷新会话列表后重试',
+      'subagents-unavailable': '本机未启用 DSH 子代理，暂时无法发起多模型协作',
+      forbidden: '当前权限不允许这项操作',
+      unavailable: '多模型服务暂不可用，请稍后重试',
+      readonly: '当前配置只读',
+      conflict: '配置已变化，请刷新后重试',
+      'unsupported-provider': '该模型路由暂不受支持，请重新选择模型',
+      'invalid-engine': '引擎配置无效，请刷新后重试',
+      unsupported: '当前状态不支持这项操作',
     };
     // ---- 纯逻辑：便于单测覆盖模型合并、payload 构造与错误翻译。 ----
     function safeArray(value) {
@@ -229,9 +255,8 @@ window.__ModuleLoader__.load({
     function describeRpcError(error) {
       const code = errorCodeOf(error);
       if (code && Object.prototype.hasOwnProperty.call(ERROR_MESSAGES, code)) return ERROR_MESSAGES[code];
-      if (code && /failed to fetch|networkerror|load failed|network request failed/iu.test(code)) return '无法连接宿主，请确认 DSH 正在运行后重试。';
-      if (code) return '操作失败（' + code + '），请检查宿主连接后重试。';
-      return '操作失败，请检查宿主连接后重试。';
+      if (code && /failed to fetch|networkerror|load failed|network request failed/iu.test(code)) return '无法连接宿主，请确认 DSH 正在运行后重试';
+      return '操作失败，请检查宿主连接后重试';
     }
     function taskLabel(task) {
       const parts = [];
@@ -320,13 +345,13 @@ window.__ModuleLoader__.load({
       const nav = createNav();
       const summaryState = { totalRuns: 0, busyRuns: 0, lastStatus: 'idle', updatedAt: new Date().toISOString() };
       // connection、remote 与 remote:models 的访问权限属于可选子作用域；根插件只有 slots 也不会丢失 iframe。
-      let access = ctx;
+      const scopes = new Map();
       const availabilityListeners = new Set();
       const notifyAvailability = () => {
         for (const listener of [...availabilityListeners]) { try { listener(); } catch (error) { void error; } }
       };
       const service = (name) => {
-        const source = (name === 'connection' || name === 'remote' || name === 'remote:models') ? access : ctx;
+        const source = scopes.get(name) || ctx;
         try {
           if (source && typeof source.get === 'function') {
             const value = source.get(name);
@@ -371,11 +396,15 @@ window.__ModuleLoader__.load({
         }
         return result.value;
       };
+      const catalogService = () => {
+        try {
+          const models = service('remote:models') || service('remote')?.models;
+          return typeof models?.catalog === 'function' ? models : null;
+        } catch { return null; }
+      };
       const fetchCatalog = async () => {
-        const remote = service('remote');
-        if (!remote) return null;
-        const models = remote.models;
-        if (!models || typeof models.catalog !== 'function') return null;
+        const models = catalogService();
+        if (!models) return null;
         const response = await models.catalog();
         if (response && response.ok === false) {
           const code = response.error && typeof response.error.code === 'string' ? response.error.code : 'unavailable';
@@ -423,21 +452,20 @@ window.__ModuleLoader__.load({
         lastStatus: summaryState.lastStatus,
         updatedAt: summaryState.updatedAt,
       });
-      const attach = (scope) => {
-        if (!scope || access === scope) return;
-        access = scope;
+      const attach = (names, scope) => {
+        if (!scope) return;
+        for (const name of names) scopes.set(name, scope);
         notifyAvailability();
       };
-      const detach = (scope) => {
-        if (access !== scope) return;
-        access = ctx;
+      const detach = (names, scope) => {
+        for (const name of names) if (scopes.get(name) === scope) scopes.delete(name);
         notifyAvailability();
       };
       const onAvailability = (listener) => {
         availabilityListeners.add(listener);
         return () => { availabilityListeners.delete(listener); };
       };
-      return { nav, service, hasConnection, callHarness, fetchCatalog, loadPanel, open, updateSummary, summary, attach, detach, onAvailability };
+      return { nav, service, hasConnection, catalogService, callHarness, fetchCatalog, loadPanel, open, updateSummary, summary, attach, detach, onAvailability };
     }
 
     // 一排节点收束成一条线：提案 → 审查 → 裁决。
@@ -452,10 +480,24 @@ window.__ModuleLoader__.load({
       );
     }
 
-    function CollaborationCenter({ runtime }) {
+    function CollaborationCenter({ runtime, notify }) {
       const [view, setView] = React.useState(runtime.nav.current);
+      const [focusTab, setFocusTab] = React.useState(runtime.nav.current);
+      const tabButtons = React.useRef(new Map());
+      const onTabKey = (event, id) => {
+        const index = VIEWS.findIndex((item) => item.id === id);
+        const next = {
+          ArrowLeft: (index + VIEWS.length - 1) % VIEWS.length,
+          ArrowRight: (index + 1) % VIEWS.length, Home: 0, End: VIEWS.length - 1,
+        }[event.key];
+        if (typeof next !== 'number') return;
+        event.preventDefault();
+        const target = VIEWS[next].id;
+        setFocusTab(target);
+        tabButtons.current.get(target)?.focus();
+      };
       const [, refreshAvailability] = React.useState(0);
-      React.useEffect(() => runtime.nav.subscribe((next) => setView(next)), [runtime]);
+      React.useEffect(() => runtime.nav.subscribe((next) => { setView(next); setFocusTab(next); }), [runtime]);
       React.useEffect(() => runtime.onAvailability(() => refreshAvailability((value) => value + 1)), [runtime]);
       const current = VIEW_BY_ID[normalizeView(view) || 'compare'];
       const connected = runtime.hasConnection();
@@ -470,17 +512,25 @@ window.__ModuleLoader__.load({
             VIEWS.map((item) => h('button', {
               key: item.id, type: 'button', role: 'tab', id: 'collab-tab-' + item.id,
               'aria-selected': current.id === item.id, 'aria-controls': 'collab-panel-' + item.id,
-              'data-view': item.id, className: 'dsh-collab__tab',
+              'data-view': item.id, className: 'dsh-collab__tab', tabIndex: focusTab === item.id ? 0 : -1,
+              ref: (node) => { if (node) tabButtons.current.set(item.id, node); else tabButtons.current.delete(item.id); },
+              onKeyDown: (event) => onTabKey(event, item.id),
               onClick: () => { runtime.nav.set(item.id); },
             }, item.label))),
           h('section', { role: 'tabpanel', id: 'collab-panel-' + current.id, 'aria-labelledby': 'collab-tab-' + current.id, className: 'dsh-collab__panel' },
             current.kind === 'collab'
-              ? h(CollaborationTools, { mode: current.id, runtime })
+              ? h(CollaborationTools, { mode: current.id, runtime, notify })
               : h(PanelFrame, { key: current.id, view: current, runtime }))));
+    }
+
+    function Loading({ list = false, label }) {
+      return h('div', { className: list ? 'dsh-collab__skeleton' : 'dsh-collab__loading', role: 'status', 'aria-label': label },
+        list ? ['first', 'second', 'third'].map((line) => h('span', { key: line, 'aria-hidden': true })) : h('span', { 'aria-hidden': true }));
     }
 
     function PanelFrame({ view, runtime }) {
       const [state, setState] = React.useState({ phase: 'loading', src: null });
+      const [attempt, setAttempt] = React.useState(0);
       React.useEffect(() => {
         let alive = true;
         setState({ phase: 'loading', src: null });
@@ -491,30 +541,32 @@ window.__ModuleLoader__.load({
           if (alive) setState({ phase: 'error', src: null });
         });
         return () => { alive = false; };
-      }, [view.id, runtime]);
+      }, [view.id, runtime, attempt]);
       if (state.phase === 'ready') return h('iframe', { src: state.src, title: view.label, className: 'dsh-collab__frame' });
-      const copy = {
-        loading: '正在连接面板…',
-        idle: '面板未启动：在终端执行 node ' + TAB.bin + ' panel 后重开本页',
-        error: '拿不到面板地址，先跑一次该功能入口让宿主插件启动面板',
-      }[state.phase];
-      return h('div', { className: 'dsh-collab__panel-message' }, copy);
+      if (state.phase === 'loading') return h(Loading, { label: '正在打开控制台' });
+      const copy = state.phase === 'idle' ? '控制台尚未启动，请启动插件面板后重试' : '无法打开控制台，请重试';
+      return h('div', { className: 'dsh-collab__panel-message' },
+        h('p', { className: 'dsh-collab__error', role: 'alert' }, copy),
+        h('button', { type: 'button', className: 'dsh-collab__button', onClick: () => setAttempt((value) => value + 1) }, '重试'));
     }
 
-    function CollaborationTools({ mode, runtime }) {
+    function CollaborationTools({ mode, runtime, notify }) {
       const connected = runtime.hasConnection();
+      const catalogService = runtime.catalogService();
       const [tasks, setTasks] = React.useState([]);
-      const [overviewLoading, setOverviewLoading] = React.useState(false);
+      const [overviewLoading, setOverviewLoading] = React.useState(connected);
       const [overviewError, setOverviewError] = React.useState('');
       const [doc, setDoc] = React.useState(null);
       const [catalog, setCatalog] = React.useState(null);
-      const [modelsLoading, setModelsLoading] = React.useState(false);
+      const [modelsLoading, setModelsLoading] = React.useState(connected);
       const [modelsError, setModelsError] = React.useState('');
       const [sessionId, setSessionId] = React.useState('');
       const [selected, setSelected] = React.useState([]);
       const [roles, setRoles] = React.useState({});
       const [prompt, setPrompt] = React.useState('');
       const [pending, setPending] = React.useState(false);
+      const [cancelling, setCancelling] = React.useState(false);
+      const runMode = React.useRef(mode);
       const [runError, setRunError] = React.useState('');
       const [feedback, setFeedback] = React.useState('');
       const [results, setResults] = React.useState([]);
@@ -524,64 +576,63 @@ window.__ModuleLoader__.load({
       const busyRef = React.useRef(false);
       const docRef = React.useRef(null);
       const catalogRef = React.useRef(null);
+      const overviewRead = React.useRef(0);
+      const modelsRead = React.useRef(0);
 
       const refreshOverview = async () => {
         if (!alive.current || busyRef.current || !runtime.hasConnection()) return;
+        const read = ++overviewRead.current;
+        const current = () => alive.current && read === overviewRead.current;
         setOverviewLoading(true);
         setOverviewError('');
         try {
           const snapshot = await runtime.callHarness('overview', {});
-          if (!alive.current) return;
+          if (!current()) return;
           const rows = safeArray(snapshot && snapshot.tasks).filter(isTaskRow);
           setTasks(rows);
           runtime.updateSummary({ totalRuns: rows.length, busyRuns: rows.filter((row) => row.busy).length, updatedAt: new Date().toISOString() });
           setSessionId((previous) => (previous && !rows.some((row) => row.sessionId === previous) ? '' : previous));
         } catch (error) {
-          if (alive.current) setOverviewError(describeRpcError(error));
+          if (current()) setOverviewError(describeRpcError(error));
         } finally {
-          if (alive.current) setOverviewLoading(false);
+          if (current()) setOverviewLoading(false);
         }
       };
 
       const refreshModels = async () => {
         if (!alive.current || busyRef.current || !runtime.hasConnection()) return;
+        const read = ++modelsRead.current;
         setModelsLoading(true);
         setModelsError('');
-        const problems = [];
-        let loaded = null;
-        let nextCatalog = null;
-        let catalogOk = false;
-        try { loaded = await runtime.callHarness('load'); }
-        catch (error) { problems.push(describeRpcError(error)); }
-        try { nextCatalog = await runtime.fetchCatalog(); catalogOk = true; }
-        catch (error) { problems.push('模型目录读取失败：' + describeRpcError(error)); }
-        if (!alive.current) return;
-        if (loaded) { docRef.current = loaded; setDoc(loaded); }
-        if (catalogOk) { catalogRef.current = nextCatalog; setCatalog(nextCatalog); }
+        const [loaded, catalogResult] = await Promise.allSettled([runtime.callHarness('load'), runtime.fetchCatalog()]);
+        if (!alive.current || read !== modelsRead.current) return;
+        if (loaded.status === 'fulfilled' && loaded.value) { docRef.current = loaded.value; setDoc(loaded.value); }
+        if (catalogResult.status === 'fulfilled' && catalogResult.value) { catalogRef.current = catalogResult.value; setCatalog(catalogResult.value); }
         const nextOptions = mergeModelOptions(docRef.current, catalogRef.current);
-        setSelected((previous) => {
-          const filtered = previous.filter((key) => nextOptions.some((option) => option.key === key));
-          return filtered.length === previous.length ? previous : filtered;
-        });
-        setModelsError(problems.join(' '));
+        setSelected((previous) => previous.filter((key) => nextOptions.some((option) => option.key === key)));
+        if (loaded.status === 'rejected' || catalogResult.status === 'rejected') setModelsError('部分模型读取失败，请刷新后重试');
         setModelsLoading(false);
       };
 
       React.useEffect(() => {
         alive.current = true;
-        if (connected) {
-          void refreshOverview();
-          void refreshModels();
-        }
+        if (connected) void refreshOverview();
         return () => {
           alive.current = false;
-          if (active.current) {
-            try { active.current.abort(); } catch (error) { void error; }
-            active.current = null;
-          }
-          busyRef.current = false;
+          overviewRead.current++;
+          modelsRead.current++;
+          active.current?.abort();
         };
-      }, [connected]);
+      }, [connected, runtime]);
+      React.useEffect(() => {
+        if (connected) void refreshModels();
+      }, [connected, catalogService, runtime]);
+      React.useEffect(() => {
+        if (runMode.current !== mode && active.current) {
+          setCancelling(true);
+          active.current.abort();
+        }
+      }, [mode]);
 
       const toggleModel = (key, checked) => {
         if (busyRef.current) return;
@@ -602,7 +653,7 @@ window.__ModuleLoader__.load({
         });
       };
       const cancelRun = () => {
-        if (active.current) { try { active.current.abort(); } catch (error) { void error; } }
+        if (active.current && !active.current.signal.aborted) { setCancelling(true); active.current.abort(); }
       };
       const refreshAll = () => {
         if (busyRef.current) return;
@@ -611,7 +662,7 @@ window.__ModuleLoader__.load({
       };
 
       const runCollaboration = async () => {
-        if (busyRef.current || active.current) return;
+        if (busyRef.current || active.current || overviewLoading || modelsLoading || !runtime.hasConnection()) return;
         const optionsNow = mergeModelOptions(docRef.current, catalogRef.current);
         let payload;
         try {
@@ -622,16 +673,16 @@ window.__ModuleLoader__.load({
         }
         const controller = new AbortController();
         active.current = controller;
+        runMode.current = mode;
         busyRef.current = true;
         setPending(true);
         setRunError('');
         setFeedback('');
-        setResults([]);
         runtime.updateSummary({ lastStatus: 'running', updatedAt: new Date().toISOString() });
         try {
           const value = await runtime.callHarness('collaborate', payload, controller.signal);
           if (controller.signal.aborted) {
-            if (alive.current) setFeedback('已取消。');
+            if (alive.current) setFeedback('已取消');
             runtime.updateSummary({ lastStatus: 'cancelled', updatedAt: new Date().toISOString() });
             return;
           }
@@ -639,22 +690,24 @@ window.__ModuleLoader__.load({
           const rows = Array.isArray(value) ? value : [];
           setResults(rows);
           setResultMode(mode);
-          setFeedback('协作完成，共返回 ' + rows.length + ' 条结果。');
           const allDone = rows.length > 0 && rows.every((row) => row && row.status === 'completed');
+          const outcome = rows.length > 0 ? '协作已结束，返回 ' + rows.length + ' 条结果' : '协作已结束，暂无结果';
+          if (!notify(outcome, allDone ? 'success' : undefined) || rows.length === 0) setFeedback(outcome);
           runtime.updateSummary({ lastStatus: rows.length === 0 ? 'empty' : (allDone ? 'completed' : 'attention'), updatedAt: new Date().toISOString() });
         } catch (error) {
           if (controller.signal.aborted) {
-            if (alive.current) setFeedback('已取消。');
+            if (alive.current) setFeedback('已取消');
             runtime.updateSummary({ lastStatus: 'cancelled', updatedAt: new Date().toISOString() });
             return;
           }
           if (!alive.current) return;
-          setRunError(describeRpcError(error));
+          const message = describeRpcError(error);
+          setRunError({ message, announced: notify(message) });
           runtime.updateSummary({ lastStatus: 'error', updatedAt: new Date().toISOString() });
         } finally {
           if (active.current === controller) active.current = null;
           busyRef.current = false;
-          if (alive.current) setPending(false);
+          if (alive.current) { setPending(false); setCancelling(false); }
         }
       };
 
@@ -663,7 +716,7 @@ window.__ModuleLoader__.load({
       for (const option of options) optionByKey.set(option.key, option);
       const validSelected = selected.filter((key) => optionByKey.has(key));
       const problem = validateDraft({ mode, sessionId, prompt, selected, options, roles });
-      const canRun = connected && !pending && problem === '';
+      const canRun = connected && !pending && !overviewLoading && !modelsLoading && problem === '';
       const copy = MODE_TEXT[mode];
       const runLabel = RUN_LABELS[mode];
       const placeholder = mode === 'compare' ? '输入要对比的问题' : mode === 'assign' ? '每行一个任务，例如：[代码] 实现登录校验' : '输入要依次复核的任务';
@@ -671,7 +724,7 @@ window.__ModuleLoader__.load({
       if (!connected) {
         return h('div', { className: 'dsh-collab__stack' },
           h('div', { className: 'dsh-collab__heading' }, h('h2', { className: 'dsh-collab__section-title' }, copy.title), h('p', { className: 'dsh-collab__note' }, copy.description)),
-          h('p', { role: 'status', className: 'dsh-collab__warn' }, '未连接宿主（connection 服务不可用）：同题对比、智能分工和接力复核需要 DSH 连接服务；协同推演、模型评测与历史仍可使用。'));
+          h('p', { role: 'status', className: 'dsh-collab__warn' }, '未连接宿主，协同推演、模型评测与历史仍可尝试打开'));
       }
 
       return h('div', { className: 'dsh-collab__stack' },
@@ -684,19 +737,21 @@ window.__ModuleLoader__.load({
             h('label', { className: 'dsh-collab__field' }, '目标会话',
               h('select', {
                 'aria-label': '目标会话', value: sessionId, className: 'dsh-collab__select',
-                disabled: pending || overviewLoading,
+                disabled: pending || overviewLoading || tasks.length === 0, 'aria-invalid': overviewError ? true : undefined,
                 onChange: (event) => setSessionId(event.target.value),
               },
                 h('option', { value: '' }, overviewLoading ? '正在读取会话…' : '请选择目标会话'),
                 tasks.map((task) => h('option', { key: task.sessionId, value: task.sessionId }, taskLabel(task))))),
             h('button', { type: 'button', className: 'dsh-collab__button', disabled: pending || overviewLoading || modelsLoading, onClick: refreshAll },
               overviewLoading || modelsLoading ? '刷新中…' : '刷新模型与会话')),
-          h('p', { className: 'dsh-collab__note' }, '只列出引擎总览返回的会话（overview.tasks），不会自动使用当前聊天。'),
+          h('p', { className: 'dsh-collab__note' }, '请选择一个可用会话，当前聊天不会自动选中'),
+          overviewLoading && tasks.length === 0 ? h(Loading, { list: true, label: '正在读取会话' }) : null,
           overviewError ? h('p', { role: 'alert', className: 'dsh-collab__error' }, overviewError) : null,
-          (!overviewLoading && !overviewError && tasks.length === 0) ? h('p', { role: 'status', className: 'dsh-collab__note' }, '暂无可选的 Harness 会话。请先在任意会话中使用一次模型，再刷新。') : null),
+          (!overviewLoading && !overviewError && tasks.length === 0) ? h('p', { role: 'status', className: 'dsh-collab__note' }, '暂无可选会话，请在会话中使用一次模型后刷新') : null),
         h('fieldset', { className: 'dsh-collab__card' },
           h('legend', { className: 'dsh-collab__legend' }, '模型（选择 2–4 个，按勾选顺序执行）'),
-          modelsLoading ? h('p', { role: 'status', className: 'dsh-collab__note' }, '正在读取模型目录…') : null,
+          modelsLoading && options.length === 0 ? h(Loading, { list: true, label: '正在读取模型' }) : null,
+          !catalogService && !modelsLoading ? h('p', { className: 'dsh-collab__note' }, '原生模型目录暂不可用，仍可使用已加载的模型') : null,
           modelsError ? h('p', { role: 'alert', className: 'dsh-collab__error' }, modelsError) : null,
           (!modelsLoading && options.length === 0) ? h('p', { className: 'dsh-collab__note' }, '没有可用模型。原生引擎模型来自模型目录，外部引擎模型来自 Harness 配置。') : null,
           options.length > 0 ? h('div', { className: 'dsh-collab__models' },
@@ -733,10 +788,10 @@ window.__ModuleLoader__.load({
         (problem && !pending) ? h('p', { className: 'dsh-collab__warn', 'data-role': 'validation' }, problem) : null,
         h('div', { className: 'dsh-collab__row' },
           h('button', { type: 'button', 'aria-label': runLabel, 'aria-busy': pending, className: 'dsh-collab__button dsh-collab__button--primary', disabled: !canRun, onClick: () => { void runCollaboration(); } },
-            pending ? '协作中…' : runLabel),
-          pending ? h('button', { type: 'button', className: 'dsh-collab__button', onClick: cancelRun }, '取消协作') : null,
+            pending ? (cancelling ? '正在取消…' : '协作中…') : runLabel),
+          pending ? h('button', { type: 'button', className: 'dsh-collab__button', disabled: cancelling, onClick: cancelRun }, '取消协作') : null,
           pending ? h('span', { className: 'dsh-collab__note' }, '正在等待模型返回；切换到其他页签或离开本页会取消本次协作。') : null),
-        runError ? h('p', { role: 'alert', className: 'dsh-collab__error' }, runError) : null,
+        runError ? h('p', { role: runError.announced ? undefined : 'alert', className: 'dsh-collab__error' }, runError.message) : null,
         feedback ? h('p', { role: 'status', className: 'dsh-collab__note' }, feedback) : null,
         results.length > 0 ? h('section', { 'aria-label': '协作结果', className: 'dsh-collab__card' },
           h('h3', { className: 'dsh-collab__section-title' }, '结果 · ' + (VIEW_BY_ID[resultMode] ? VIEW_BY_ID[resultMode].label : resultMode)),
@@ -754,15 +809,43 @@ window.__ModuleLoader__.load({
         if (slots === null || slots === undefined) return;
         if (typeof slots.inject !== 'function' || typeof slots.register !== 'function') return;
         const runtime = createRuntime(ctx);
-        // connection、remote:models 是可选能力：服务缺席时仍注册主面板与 iframe。
-        try {
-          if (typeof ctx.inject === 'function') {
-            ctx.inject(['connection', 'remote', 'remote:models'], (scope) => {
-              runtime.attach(scope);
-              return () => runtime.detach(scope);
+        for (const names of [['connection'], ['remote', 'remote:models']]) {
+          try {
+            ctx.inject?.(names, (scope) => {
+              runtime.attach(names, scope);
+              return () => runtime.detach(names, scope);
             });
-          }
-        } catch (error) { void error; }
+          } catch { /* Optional services may be absent from the host. */ }
+        }
+        let notify = () => false;
+        if (HostToast) {
+          try {
+            slots.inject('shell.overlay', () => {
+              let notice = null;
+              let serial = 0;
+              const listeners = new Set();
+              const publish = (next) => {
+                notice = next;
+                for (const listener of listeners) listener(next);
+              };
+              function CollaborationToast() {
+                const [current, setCurrent] = React.useState(() => notice);
+                React.useEffect(() => {
+                  listeners.add(setCurrent);
+                  setCurrent(notice);
+                  return () => { listeners.delete(setCurrent); };
+                }, []);
+                return current ? h(HostToast, {
+                  key: current.id, text: current.text, tone: current.tone,
+                  onDone: () => { if (notice === current) publish(null); },
+                }) : null;
+              }
+              const dispose = slots.register({ name: 'shell.overlay', id: 'cascade.collaboration-toast' }, CollaborationToast);
+              notify = (text, tone) => { publish({ id: ++serial, text, tone }); return true; };
+              return () => { notify = () => false; dispose?.(); };
+            });
+          } catch { /* Other carriers may not expose the overlay slot. */ }
+        }
         const navigation = { open: (view) => runtime.open(view) };
         try {
           if (typeof ctx.provide === 'function' && runtime.service('collaborationNavigation') === undefined) ctx.provide('collaborationNavigation', navigation);
@@ -797,7 +880,7 @@ window.__ModuleLoader__.load({
           };
         });
         slots.inject('main', function* () {
-          function CenterPage(props) { return h(CollaborationCenter, { ...props, runtime }); }
+          function CenterPage(props) { return h(CollaborationCenter, { ...props, runtime, notify: (text, tone) => notify(text, tone) }); }
           yield slots.register({ name: 'main', key: TAB.key }, CenterPage);
         });
       },

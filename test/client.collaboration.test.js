@@ -107,7 +107,7 @@ test('client helpers: RPC 错误码翻译成中文，网络失败与未知码有
   assert.match(describeRpcError({ code: 'unavailable' }), /暂不可用/);
   assert.match(describeRpcError(new Error('conflict')), /配置已变化/);
   assert.match(describeRpcError({ message: 'Failed to fetch' }), /无法连接宿主/);
-  assert.match(describeRpcError({ code: 'weird-code' }), /weird-code/);
+  assert.doesNotMatch(describeRpcError({ code: 'weird-code' }), /weird-code|。$/);
   assert.match(describeRpcError(null), /操作失败/);
   assert.equal(errorCodeOf({ error: { code: 'invalid' } }), 'invalid');
 });

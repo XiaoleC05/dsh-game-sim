@@ -2,6 +2,10 @@
 
 遵循 [Conventional Commits](https://www.conventionalcommits.org/) 与 [SemVer](https://semver.org/lang/zh-CN/)。`feat` → minor，`fix` → patch，`!` 或 `BREAKING CHANGE` → major。
 
+## 未发布
+
+- 多模型协作页支持键盘切换页签、重试打开控制台，并在协作失败时保留表单和上一次结果。模型目录暂不可用时仍可使用已加载的模型。
+
 ## 0.12.0 — 2026-12-28
 
 - **支持范围**：`engines.dsh` 从 `^0.3.0-rc.5` 升级到 `^0.4.0-rc.1`，插件版本升至 `0.12.0`（高于 0.11.2）；仍在使用 DSH 0.3.x 的请留在 `0.11.2`。
