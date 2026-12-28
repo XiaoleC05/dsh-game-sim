@@ -1,6 +1,109 @@
+const COLLABORATION_CSS = `
+/* Full-page rhythm follows Plugins. The host currently has no shared spacing or row type scale. */
+.dsh-collab {
+  --collab-inset: clamp(20px, 4vw, 48px);
+  --collab-content: 960px;
+  --collab-gap-section: 24px;
+  --collab-gap-card: 16px;
+  --collab-gap-control: 8px;
+  --collab-gap-label: 4px;
+  --collab-type-row: 13px/20px var(--dsw-font-family);
+  --collab-type-section: 16px/24px var(--dsw-font-family);
+  --collab-type-page: 20px/28px var(--dsw-font-family);
+  box-sizing: border-box;
+  container: dsh-collab / inline-size;
+  height: 100%;
+  min-width: 0;
+  overflow-y: auto;
+  padding: calc(var(--dsh-frame-top-clearance, 0px) + 28px) var(--collab-inset) 48px;
+  background: var(--dsw-alias-bg-base);
+  color: var(--dsw-alias-label-primary);
+  font: var(--collab-type-row);
+  overflow-wrap: anywhere;
+}
+.dsh-collab__wrap { display: grid; gap: var(--collab-gap-section); max-width: var(--collab-content); margin-inline: auto; }
+.dsh-collab__header, .dsh-collab__row { display: flex; align-items: center; gap: var(--collab-gap-control); flex-wrap: wrap; min-width: 0; }
+.dsh-collab__header { justify-content: space-between; align-items: flex-start; }
+.dsh-collab__heading, .dsh-collab__field, .dsh-collab__result { display: grid; gap: var(--collab-gap-label); min-width: 0; }
+.dsh-collab__title, .dsh-collab__section-title { margin: 0; font: var(--collab-type-page); font-weight: 500; }
+.dsh-collab__section-title { font: var(--collab-type-section); font-weight: 500; }
+.dsh-collab__note, .dsh-collab__warn, .dsh-collab__error { margin: 0; color: var(--dsw-alias-label-secondary); }
+.dsh-collab__warn { color: var(--dsw-alias-state-warn-label); }
+.dsh-collab__error { color: var(--dsw-alias-state-error-primary); }
+.dsh-collab__tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--collab-gap-label) var(--collab-gap-control);
+  border-bottom: 0.5px solid var(--dsw-alias-border-l3);
+  padding-block-end: var(--collab-gap-control);
+}
+.dsh-collab__panel { min-width: 0; }
+.dsh-collab__stack { display: grid; gap: var(--collab-gap-card); min-width: 0; }
+.dsh-collab__card, .dsh-collab__result {
+  display: grid;
+  gap: var(--collab-gap-control);
+  min-inline-size: 0;
+  margin: 0;
+  padding: var(--collab-gap-card);
+  border: 0.5px solid var(--dsw-alias-settings-card-stroke);
+  border-radius: var(--dsw-radius-xl);
+  background: var(--dsw-alias-settings-card-fill);
+}
+.dsh-collab__result { border-radius: var(--dsw-radius-lg); background: var(--dsw-alias-bg-layer-1); }
+.dsh-collab__legend { padding-inline: var(--collab-gap-label); font-weight: 500; }
+.dsh-collab__button, .dsh-collab__tab, .dsh-collab__select, .dsh-collab__textarea {
+  box-sizing: border-box;
+  min-height: 36px;
+  min-width: 0;
+  max-width: 100%;
+  padding: var(--collab-gap-label) var(--collab-gap-control);
+  border: 0.5px solid var(--dsw-alias-border-l4);
+  border-radius: var(--dsw-radius-md);
+  background: var(--dsw-alias-bg-base);
+  color: var(--dsw-alias-label-primary);
+  font: inherit;
+}
+.dsh-collab__button, .dsh-collab__tab { cursor: pointer; font-weight: 500; }
+.dsh-collab__tab { border-color: transparent; background: transparent; color: var(--dsw-alias-label-secondary); }
+.dsh-collab__tab[aria-selected='true'] { background: var(--dsw-alias-appearance-selected-fill); color: var(--dsw-alias-label-primary); }
+.dsh-collab__button--primary {
+  border-color: transparent;
+  background: var(--dsw-alias-button-primary-fill);
+  color: var(--dsw-alias-label-primary-foreground);
+}
+@media (hover: hover) {
+  .dsh-collab__button:not(:disabled):hover, .dsh-collab__tab:not(:disabled):hover { background: var(--dsw-alias-interactive-bg-hover); }
+  .dsh-collab__tab[aria-selected='true']:hover { background: var(--dsw-alias-button-ghost-active-hover); }
+  .dsh-collab__button--primary:not(:disabled):hover { background: var(--dsw-alias-button-primary-hover); }
+  .dsh-collab__select:not(:disabled):hover, .dsh-collab__textarea:not(:disabled):hover { border-color: var(--dsw-alias-border-selected); }
+}
+.dsh-collab__button:not(:disabled):active, .dsh-collab__tab:active { background: var(--dsw-alias-interactive-bg-active); }
+.dsh-collab__button--primary:not(:disabled):active { background: var(--dsw-alias-button-primary-hover); }
+.dsh-collab__button:disabled, .dsh-collab__select:disabled, .dsh-collab__textarea:disabled { cursor: default; opacity: 0.6; }
+.dsh-collab :is(button, input, select, textarea, iframe):focus-visible {
+  outline: var(--dsw-focus-ring-width) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));
+  outline-offset: 2px;
+}
+.dsh-collab__select { width: 100%; text-overflow: ellipsis; }
+.dsh-collab__textarea { padding-block: var(--collab-gap-control); resize: vertical; width: 100%; }
+.dsh-collab__models { display: grid; gap: var(--collab-gap-control); min-width: 0; }
+.dsh-collab__model { display: flex; align-items: center; gap: var(--collab-gap-control); min-width: 0; max-width: 100%; }
+.dsh-collab__model .dsh-collab__select { width: auto; }
+.dsh-collab__model input { flex: none; margin: 0; accent-color: var(--dsw-alias-state-business-primary); }
+.dsh-collab__order { flex: none; min-width: 2ch; font-weight: 500; color: var(--dsw-alias-state-business-primary); }
+.dsh-collab__pre { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; }
+.dsh-collab__result strong { font-weight: 500; }
+.dsh-collab__frame { border: 0; display: block; width: 100%; height: max(560px, calc(100dvh - 230px)); }
+.dsh-collab__panel-message { padding: var(--collab-gap-card); }
+@media (pointer: coarse) {
+  .dsh-collab__select, .dsh-collab__textarea { font: var(--collab-type-section); }
+}
+`;
+
 // dsh-game-sim — 浏览器壳：多模型协作中心。前三个入口直接调 Harness owner RPC，后三个内嵌 Cascade 控制台。
 window.__ModuleLoader__.load({
   id: '@local/dsh-game-sim',
+  meta: () => ({ stylesheets: { 'collaboration.css': { text: () => COLLABORATION_CSS } } }),
   factory(require) {
     const React = require('react');
     const h = React.createElement;
@@ -52,34 +155,6 @@ window.__ModuleLoader__.load({
       'invalid-engine': '引擎配置无效，请刷新后重试。',
       unsupported: '当前状态不支持这项操作。',
     };
-    const S = {
-      page: { height: '100%', overflowY: 'auto', boxSizing: 'border-box', padding: 'calc(var(--dsh-frame-top-clearance, 0px) + 26px) 28px 36px', background: 'var(--dsw-alias-bg-base)', color: 'var(--dsw-alias-label-primary)' },
-      wrap: { maxWidth: 1080, margin: '0 auto', display: 'flex', flexDirection: 'column', gap: 16 },
-      header: { display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 16, flexWrap: 'wrap' },
-      h1: { margin: 0, fontSize: 24, lineHeight: '32px', fontWeight: 650, letterSpacing: '-0.01em' },
-      h2: { margin: '0 0 4px', fontSize: 18, lineHeight: '26px', fontWeight: 650 },
-      sub: { margin: 0, color: 'var(--dsw-alias-label-secondary)', fontSize: 13, lineHeight: '20px' },
-      tabs: { display: 'flex', gap: 6, flexWrap: 'wrap', borderBottom: '1px solid var(--dsw-alias-border-l1)', paddingBottom: 6 },
-      tab: (active) => ({ border: '1px solid transparent', borderRadius: 8, padding: '7px 12px', background: active ? 'var(--dsw-alias-state-business-tertiary)' : 'transparent', color: active ? 'var(--dsw-alias-state-business-primary)' : 'var(--dsw-alias-label-secondary)', fontWeight: active ? 600 : 500, cursor: 'pointer', fontSize: 13, lineHeight: '18px', fontFamily: 'inherit' }),
-      panel: { paddingTop: 14 },
-      stack: { display: 'flex', flexDirection: 'column', gap: 14 },
-      card: { margin: 0, padding: 14, borderRadius: 12, border: '1px solid var(--dsw-alias-border-l2)', background: 'var(--dsw-alias-card-fill)' },
-      legend: { padding: '0 6px', fontSize: 13, fontWeight: 600 },
-      row: { display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' },
-      field: { display: 'flex', flexDirection: 'column', gap: 6, fontSize: 13, minWidth: 0 },
-      note: { margin: 0, fontSize: 12.5, lineHeight: '19px', color: 'var(--dsw-alias-label-secondary)' },
-      warn: { margin: 0, fontSize: 12.5, lineHeight: '19px', color: 'var(--dsw-alias-state-warn-primary)' },
-      error: { margin: 0, fontSize: 12.5, lineHeight: '19px', color: 'var(--dsw-alias-state-error-primary)' },
-      btn: { border: '1px solid var(--dsw-alias-border-l2)', borderRadius: 8, padding: '7px 12px', background: 'var(--dsw-alias-card-fill)', color: 'var(--dsw-alias-label-primary)', cursor: 'pointer', fontSize: 13, lineHeight: '18px', fontFamily: 'inherit' },
-      btnPrimary: { border: '1px solid var(--dsw-alias-state-business-primary)', borderRadius: 8, padding: '7px 14px', background: 'var(--dsw-alias-state-business-primary)', color: 'var(--dsw-alias-label-on-color)', cursor: 'pointer', fontSize: 13, lineHeight: '18px', fontWeight: 600, fontFamily: 'inherit' },
-      select: { border: '1px solid var(--dsw-alias-border-l2)', borderRadius: 8, padding: '6px 8px', background: 'var(--dsw-alias-bg-base)', color: 'var(--dsw-alias-label-primary)', fontSize: 13, maxWidth: '100%' },
-      textarea: { border: '1px solid var(--dsw-alias-border-l2)', borderRadius: 8, padding: '8px 10px', background: 'var(--dsw-alias-bg-base)', color: 'var(--dsw-alias-label-primary)', fontSize: 13, lineHeight: '20px', fontFamily: 'inherit', resize: 'vertical', width: '100%', boxSizing: 'border-box' },
-      result: { padding: 12, borderRadius: 10, border: '1px solid var(--dsw-alias-border-l1)', background: 'var(--dsw-alias-bg-layer-1)' },
-      pre: { margin: 0, whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', fontFamily: 'inherit', fontSize: 13, lineHeight: '20px' },
-      order: { display: 'inline-block', minWidth: 22, fontWeight: 650, color: 'var(--dsw-alias-state-business-primary)' },
-    };
-    const FRAME = { border: '0', display: 'block', width: '100%', height: 'calc(100vh - 230px)', minHeight: '560px' };
-
     // ---- 纯逻辑：便于单测覆盖模型合并、payload 构造与错误翻译。 ----
     function safeArray(value) {
       return Array.isArray(value) ? value : [];
@@ -384,21 +459,21 @@ window.__ModuleLoader__.load({
       React.useEffect(() => runtime.onAvailability(() => refreshAvailability((value) => value + 1)), [runtime]);
       const current = VIEW_BY_ID[normalizeView(view) || 'compare'];
       const connected = runtime.hasConnection();
-      return h('div', { style: S.page, 'data-collaboration-view': current.id },
-        h('div', { style: S.wrap },
-          h('div', { style: S.header },
-            h('div', null,
-              h('h1', { style: S.h1 }, TITLE),
-              h('p', { style: S.sub }, '同题对比、按规则分工与接力复核调用 Harness 子代理；协同推演、模型评测与历史打开原 Cascade 控制台。')),
-            connected ? null : h('span', { style: S.note, role: 'status' }, '未连接宿主')),
-          h('nav', { role: 'tablist', 'aria-label': '多模型协作入口', style: S.tabs },
+      return h('div', { className: 'dsh-collab', 'data-collaboration-view': current.id },
+        h('div', { className: 'dsh-collab__wrap' },
+          h('div', { className: 'dsh-collab__header' },
+            h('div', { className: 'dsh-collab__heading' },
+              h('h1', { className: 'dsh-collab__title' }, TITLE),
+              h('p', { className: 'dsh-collab__note' }, '同题对比、按规则分工与接力复核调用 Harness 子代理；协同推演、模型评测与历史打开原 Cascade 控制台。')),
+            connected ? null : h('span', { className: 'dsh-collab__note', role: 'status' }, '未连接宿主')),
+          h('nav', { role: 'tablist', 'aria-label': '多模型协作入口', className: 'dsh-collab__tabs' },
             VIEWS.map((item) => h('button', {
               key: item.id, type: 'button', role: 'tab', id: 'collab-tab-' + item.id,
               'aria-selected': current.id === item.id, 'aria-controls': 'collab-panel-' + item.id,
-              'data-view': item.id, style: S.tab(current.id === item.id),
+              'data-view': item.id, className: 'dsh-collab__tab',
               onClick: () => { runtime.nav.set(item.id); },
             }, item.label))),
-          h('section', { role: 'tabpanel', id: 'collab-panel-' + current.id, 'aria-labelledby': 'collab-tab-' + current.id, style: S.panel },
+          h('section', { role: 'tabpanel', id: 'collab-panel-' + current.id, 'aria-labelledby': 'collab-tab-' + current.id, className: 'dsh-collab__panel' },
             current.kind === 'collab'
               ? h(CollaborationTools, { mode: current.id, runtime })
               : h(PanelFrame, { key: current.id, view: current, runtime }))));
@@ -417,13 +492,13 @@ window.__ModuleLoader__.load({
         });
         return () => { alive = false; };
       }, [view.id, runtime]);
-      if (state.phase === 'ready') return h('iframe', { src: state.src, title: view.label, style: FRAME });
+      if (state.phase === 'ready') return h('iframe', { src: state.src, title: view.label, className: 'dsh-collab__frame' });
       const copy = {
         loading: '正在连接面板…',
         idle: '面板未启动：在终端执行 node ' + TAB.bin + ' panel 后重开本页',
         error: '拿不到面板地址，先跑一次该功能入口让宿主插件启动面板',
       }[state.phase];
-      return h('div', { style: { padding: '16px', fontSize: '13px', opacity: 0.75 } }, copy);
+      return h('div', { className: 'dsh-collab__panel-message' }, copy);
     }
 
     function CollaborationTools({ mode, runtime }) {
@@ -594,82 +669,82 @@ window.__ModuleLoader__.load({
       const placeholder = mode === 'compare' ? '输入要对比的问题' : mode === 'assign' ? '每行一个任务，例如：[代码] 实现登录校验' : '输入要依次复核的任务';
 
       if (!connected) {
-        return h('div', { style: S.stack },
-          h('div', null, h('h2', { style: S.h2 }, copy.title), h('p', { style: S.sub }, copy.description)),
-          h('p', { role: 'status', style: S.warn }, '未连接宿主（connection 服务不可用）：同题对比、智能分工和接力复核需要 DSH 连接服务；协同推演、模型评测与历史仍可使用。'));
+        return h('div', { className: 'dsh-collab__stack' },
+          h('div', { className: 'dsh-collab__heading' }, h('h2', { className: 'dsh-collab__section-title' }, copy.title), h('p', { className: 'dsh-collab__note' }, copy.description)),
+          h('p', { role: 'status', className: 'dsh-collab__warn' }, '未连接宿主（connection 服务不可用）：同题对比、智能分工和接力复核需要 DSH 连接服务；协同推演、模型评测与历史仍可使用。'));
       }
 
-      return h('div', { style: S.stack },
-        h('div', null,
-          h('h2', { style: S.h2 }, copy.title),
-          h('p', { style: S.sub }, copy.description),
-          h('p', { style: S.note }, copy.hint)),
-        h('section', { 'aria-label': '目标会话', style: S.card },
-          h('div', { style: S.row },
-            h('label', { style: S.field }, '目标会话',
+      return h('div', { className: 'dsh-collab__stack' },
+        h('div', { className: 'dsh-collab__heading' },
+          h('h2', { className: 'dsh-collab__section-title' }, copy.title),
+          h('p', { className: 'dsh-collab__note' }, copy.description),
+          h('p', { className: 'dsh-collab__note' }, copy.hint)),
+        h('section', { 'aria-label': '目标会话', className: 'dsh-collab__card' },
+          h('div', { className: 'dsh-collab__row' },
+            h('label', { className: 'dsh-collab__field' }, '目标会话',
               h('select', {
-                'aria-label': '目标会话', value: sessionId, style: S.select,
+                'aria-label': '目标会话', value: sessionId, className: 'dsh-collab__select',
                 disabled: pending || overviewLoading,
                 onChange: (event) => setSessionId(event.target.value),
               },
                 h('option', { value: '' }, overviewLoading ? '正在读取会话…' : '请选择目标会话'),
                 tasks.map((task) => h('option', { key: task.sessionId, value: task.sessionId }, taskLabel(task))))),
-            h('button', { type: 'button', style: S.btn, disabled: pending || overviewLoading || modelsLoading, onClick: refreshAll },
+            h('button', { type: 'button', className: 'dsh-collab__button', disabled: pending || overviewLoading || modelsLoading, onClick: refreshAll },
               overviewLoading || modelsLoading ? '刷新中…' : '刷新模型与会话')),
-          h('p', { style: S.note }, '只列出引擎总览返回的会话（overview.tasks），不会自动使用当前聊天。'),
-          overviewError ? h('p', { role: 'alert', style: S.error }, overviewError) : null,
-          (!overviewLoading && !overviewError && tasks.length === 0) ? h('p', { role: 'status', style: S.note }, '暂无可选的 Harness 会话。请先在任意会话中使用一次模型，再刷新。') : null),
-        h('fieldset', { style: S.card },
-          h('legend', { style: S.legend }, '模型（选择 2–4 个，按勾选顺序执行）'),
-          modelsLoading ? h('p', { role: 'status', style: S.note }, '正在读取模型目录…') : null,
-          modelsError ? h('p', { role: 'alert', style: S.error }, modelsError) : null,
-          (!modelsLoading && options.length === 0) ? h('p', { style: S.note }, '没有可用模型。原生引擎模型来自模型目录，外部引擎模型来自 Harness 配置。') : null,
-          options.length > 0 ? h('div', { style: { display: 'grid', gap: 8 } },
+          h('p', { className: 'dsh-collab__note' }, '只列出引擎总览返回的会话（overview.tasks），不会自动使用当前聊天。'),
+          overviewError ? h('p', { role: 'alert', className: 'dsh-collab__error' }, overviewError) : null,
+          (!overviewLoading && !overviewError && tasks.length === 0) ? h('p', { role: 'status', className: 'dsh-collab__note' }, '暂无可选的 Harness 会话。请先在任意会话中使用一次模型，再刷新。') : null),
+        h('fieldset', { className: 'dsh-collab__card' },
+          h('legend', { className: 'dsh-collab__legend' }, '模型（选择 2–4 个，按勾选顺序执行）'),
+          modelsLoading ? h('p', { role: 'status', className: 'dsh-collab__note' }, '正在读取模型目录…') : null,
+          modelsError ? h('p', { role: 'alert', className: 'dsh-collab__error' }, modelsError) : null,
+          (!modelsLoading && options.length === 0) ? h('p', { className: 'dsh-collab__note' }, '没有可用模型。原生引擎模型来自模型目录，外部引擎模型来自 Harness 配置。') : null,
+          options.length > 0 ? h('div', { className: 'dsh-collab__models' },
             options.map((option) => {
               const index = selected.indexOf(option.key);
               const checked = index >= 0;
-              return h('div', { key: option.key, style: S.row },
-                h('label', { style: S.row },
+              return h('div', { key: option.key, className: 'dsh-collab__row dsh-collab__model' },
+                h('label', { className: 'dsh-collab__model' },
                   h('input', {
                     type: 'checkbox', checked, 'aria-label': option.label,
                     disabled: pending || (!checked && selected.length >= 4),
                     onChange: (event) => toggleModel(option.key, Boolean(event.target.checked)),
                   }),
-                  checked ? h('span', { style: S.order }, '#' + (index + 1)) : null,
+                  checked ? h('span', { className: 'dsh-collab__order' }, '#' + (index + 1)) : null,
                   h('span', null, option.label)),
                 mode === 'assign' && checked ? h('select', {
-                  'aria-label': option.label + ' 的任务类型', value: roles[option.key] || '', style: S.select, disabled: pending,
+                  'aria-label': option.label + ' 的任务类型', value: roles[option.key] || '', className: 'dsh-collab__select', disabled: pending,
                   onChange: (event) => changeRole(option.key, event.target.value),
                 },
                   h('option', { value: '' }, '不限'),
                   TASK_TYPES.map((type) => h('option', { key: type, value: type }, TASK_TYPE_LABELS[type]))) : null);
             })) : null,
-          h('p', { style: S.note },
+          h('p', { className: 'dsh-collab__note' },
             validSelected.length === 0
               ? '已选 0/4：尚未选择模型，至少选择 2 个。'
               : '已选 ' + validSelected.length + '/4（按勾选顺序）：' + validSelected.map((key, index) => (index + 1) + '. ' + optionByKey.get(key).label).join('；'))),
-        h('label', { style: S.field }, '任务内容',
+        h('label', { className: 'dsh-collab__field' }, '任务内容',
           h('textarea', {
-            'aria-label': '任务内容', rows: mode === 'assign' ? 5 : 4, value: prompt, style: S.textarea,
+            'aria-label': '任务内容', rows: mode === 'assign' ? 5 : 4, value: prompt, className: 'dsh-collab__textarea',
             maxLength: 12000, placeholder, disabled: pending,
             onChange: (event) => setPrompt(event.target.value),
           })),
-        h('p', { style: S.note }, mode === 'assign' ? '每行一个任务，最多 16 行；行首可写任务类型标签。' : '最多 12000 字。'),
-        (problem && !pending) ? h('p', { style: S.warn, 'data-role': 'validation' }, problem) : null,
-        h('div', { style: S.row },
-          h('button', { type: 'button', 'aria-label': runLabel, 'aria-busy': pending, style: S.btnPrimary, disabled: !canRun, onClick: () => { void runCollaboration(); } },
+        h('p', { className: 'dsh-collab__note' }, mode === 'assign' ? '每行一个任务，最多 16 行；行首可写任务类型标签。' : '最多 12000 字。'),
+        (problem && !pending) ? h('p', { className: 'dsh-collab__warn', 'data-role': 'validation' }, problem) : null,
+        h('div', { className: 'dsh-collab__row' },
+          h('button', { type: 'button', 'aria-label': runLabel, 'aria-busy': pending, className: 'dsh-collab__button dsh-collab__button--primary', disabled: !canRun, onClick: () => { void runCollaboration(); } },
             pending ? '协作中…' : runLabel),
-          pending ? h('button', { type: 'button', style: S.btn, onClick: cancelRun }, '取消协作') : null,
-          pending ? h('span', { style: S.note }, '正在等待模型返回；切换到其他页签或离开本页会取消本次协作。') : null),
-        runError ? h('p', { role: 'alert', style: S.error }, runError) : null,
-        feedback ? h('p', { role: 'status', style: S.note }, feedback) : null,
-        results.length > 0 ? h('section', { 'aria-label': '协作结果', style: S.card },
-          h('h3', { style: S.h2 }, '结果 · ' + (VIEW_BY_ID[resultMode] ? VIEW_BY_ID[resultMode].label : resultMode)),
-          h('div', { style: S.stack },
-            results.map((row, index) => h('article', { key: index, style: S.result },
+          pending ? h('button', { type: 'button', className: 'dsh-collab__button', onClick: cancelRun }, '取消协作') : null,
+          pending ? h('span', { className: 'dsh-collab__note' }, '正在等待模型返回；切换到其他页签或离开本页会取消本次协作。') : null),
+        runError ? h('p', { role: 'alert', className: 'dsh-collab__error' }, runError) : null,
+        feedback ? h('p', { role: 'status', className: 'dsh-collab__note' }, feedback) : null,
+        results.length > 0 ? h('section', { 'aria-label': '协作结果', className: 'dsh-collab__card' },
+          h('h3', { className: 'dsh-collab__section-title' }, '结果 · ' + (VIEW_BY_ID[resultMode] ? VIEW_BY_ID[resultMode].label : resultMode)),
+          h('div', { className: 'dsh-collab__stack' },
+            results.map((row, index) => h('article', { key: index, className: 'dsh-collab__result' },
               h('strong', null, (row && row.model ? row.model : '未知模型') + ' · ' + statusLabel(row && row.status) + (row && row.provider ? ' (' + row.provider + ')' : '')),
-              resultMode === 'assign' && row && row.task ? h('p', { style: S.note }, row.task) : null,
-              h('pre', { style: S.pre }, String(row && row.text !== undefined ? row.text : '')))))) : null);
+              resultMode === 'assign' && row && row.task ? h('p', { className: 'dsh-collab__note' }, row.task) : null,
+              h('pre', { className: 'dsh-collab__pre' }, String(row && row.text !== undefined ? row.text : '')))))) : null);
     }
 
     return {
