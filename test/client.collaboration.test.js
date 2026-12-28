@@ -1,22 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { join } from 'node:path';
-import { pathToFileURL } from 'node:url';
+import { loadClientRegistration } from './client-loader.js';
 
 const fakeReact = { createElement: () => null };
 
 async function loadHelpers() {
-  const loaded = [];
-  const previous = globalThis.window;
-  globalThis.window = { __ModuleLoader__: { load: (mod) => loaded.push(mod) } };
-  try {
-    const href = pathToFileURL(join(process.cwd(), 'client.js')).href + '?v=' + Date.now() + Math.random();
-    await import(href);
-  } finally {
-    globalThis.window = previous;
-  }
-  assert.equal(loaded.length, 1);
-  const plugin = loaded[0].factory((name) => {
+  const mod = await loadClientRegistration();
+  const plugin = mod.factory((name) => {
     if (name === 'react') return fakeReact;
     throw new Error('意外的 require：' + name);
   });

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
-import { pathToFileURL } from 'node:url';
+import { loadClientRegistration } from './client-loader.js';
 
 const fakeReact = {
   createElement: (type, props, ...children) => ({ type, props: props ?? {}, children }),
@@ -9,15 +9,7 @@ const fakeReact = {
   useEffect: () => {},
 };
 
-async function loadModule() {
-  const loaded = [];
-  globalThis.window = { __ModuleLoader__: { load: (mod) => loaded.push(mod) } };
-  const href = pathToFileURL(join(process.cwd(), 'client.js')).href + '?v=' + Date.now();
-  await import(href);
-  delete globalThis.window;
-  assert.equal(loaded.length, 1, 'client.js 必须调用一次 __ModuleLoader__.load');
-  return loaded[0];
-}
+const loadModule = loadClientRegistration;
 
 function applyModule(mod) {
   const slotNames = [];
@@ -48,6 +40,8 @@ test('模块 id 等于包名，浏览器按 id 才能解析', async () => {
   const pkg = JSON.parse(await (await import('node:fs/promises')).readFile(join(process.cwd(), 'package.json'), 'utf8'));
   assert.equal(mod.id, pkg.name, 'id 必须是 ' + pkg.name);
   assert.equal(typeof mod.factory, 'function');
+  assert.ok(mod.chunks.some((chunk) => chunk.meta?.().stylesheets['collaboration.css'].text().includes('--dsw-radius-xl')));
+  assert.ok(mod.chunks.some((chunk) => chunk.chunk === 'client.rpc.js'));
 });
 
 test('apply 只为一个页签注册一对 sidebar.panellist 与 main', async () => {

@@ -1,7 +1,6 @@
-import test from 'node:test';
+﻿import test from 'node:test';
 import assert from 'node:assert/strict';
-import { join } from 'node:path';
-import { pathToFileURL } from 'node:url';
+import { loadClientRegistration } from './client-loader.js';
 
 // ---- 极简 React hooks 渲染器：测试零依赖，不引 jsdom / @testing-library。 ----
 function createMiniReact() {
@@ -213,21 +212,12 @@ function createSummaryStore() {
 }
 
 async function loadPlugin(React) {
-  const loaded = [];
-  const previous = globalThis.window;
-  globalThis.window = { __ModuleLoader__: { load: (mod) => loaded.push(mod) } };
-  try {
-    const href = pathToFileURL(join(process.cwd(), 'client.js')).href + '?v=' + Date.now() + Math.random();
-    await import(href);
-  } finally {
-    globalThis.window = previous;
-  }
-  assert.equal(loaded.length, 1);
-  const plugin = loaded[0].factory((name) => {
+  const mod = await loadClientRegistration();
+  const plugin = mod.factory((name) => {
     if (name === 'react') return React;
     throw new Error('意外的 require：' + name);
   });
-  return { mod: loaded[0], plugin };
+  return { mod, plugin };
 }
 
 function applyPlugin(plugin, { services = {}, summaryStore } = {}) {
@@ -282,7 +272,7 @@ function applyPlugin(plugin, { services = {}, summaryStore } = {}) {
 }
 
 async function mount(plugin, app, runtime) {
-  runtime.render(runtime.React.createElement(app.main.component, {}));
+  runtime.render(runtime.React.createElement(app.main.component, app.main.options.inject()));
   await runtime.flush();
 }
 
@@ -364,7 +354,10 @@ test('client UI: 会话来自 overview.tasks，模型合并 load 与 catalog，�
   await toggleModel(runtime, SONNET);
   await toggleModel(runtime, CHAT);
   assert.equal(checkbox(runtime.tree, SONNET).props.checked, true);
-  assert.match(textOf(runtime.tree), /已选 2\/4（按勾选顺序）：1\. Claude Code · Sonnet \(claude-code\)；2\. DeepSeek Harness · DeepSeek Chat \(deepseek-account\)/);
+  assert.match(textOf(runtime.tree), /已选 2\/4/);
+  const modelRows = findAll(runtime.tree, (node) => node.tag === 'label' && node.props.className === 'dsh-collab__model');
+  assert.match(textOf(modelRows.find((row) => checkbox(row, SONNET))), /#1/);
+  assert.match(textOf(modelRows.find((row) => checkbox(row, CHAT))), /#2/);
   const textarea = findOne(runtime.tree, (node) => node.tag === 'textarea' && node.props['aria-label'] === '任务内容');
   textarea.props.onChange({ target: { value: '检查结果' } });
   await runtime.flush();
